@@ -1,2 +1,6 @@
+click
+cryptography
 mpremote
 mpy-cross
+pyyaml
+python-minifier
