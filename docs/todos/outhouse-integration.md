@@ -39,5 +39,17 @@ events = await executor.run(tick) if offload else tick()
 
 Only for ticks that are pure computation. Most Outhouse ticks touch hardware
 (OneWire, SPI, the broker), which must stay on core 0 (see
-[rp2-core1-hazards.md](rp2-core1-hazards.md)). Candidates: the datasource JSON
-parsing and the LCD page rendering, *after* their I/O has been done on core 0.
+[rp2-core1-hazards.md](rp2-core1-hazards.md)). The datasource JSON parsing is a
+candidate, *after* its I/O has been done on core 0.
+
+Two things this rules out:
+
+- **`tick` as a bound method.** `manager.tick` closes over manager state that
+  core 0 also reads (the web UI, broker handlers). On rp2 there's no GIL, so an
+  offloaded tick has to be rewritten as a pure function (snapshot in, events
+  out). Adding an `offload=True` flag isn't enough on its own.
+- **The LCD and the piezo.** Both looked like candidates, but neither is
+  CPU-bound. The LCD redraw waits on I2C (about 500 single-byte `writeto`s per
+  full 20×4 paint), and a tune is timed output. Both are fixed on core 0 (see
+  the README's "What is *not* a job" section, and in Outhouse,
+  `docs/todos/lcd-i2c-render.md` and `docs/todos/piezo-async.md`).
