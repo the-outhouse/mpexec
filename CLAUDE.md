@@ -7,12 +7,15 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 `mpexec` is a MicroPython library that runs work off the asyncio loop on the
 best execution lane a board offers: core 1 on rp2 (Pico / Pico 2, no GIL, truly
 parallel), a GIL-timesliced thread on esp32/unix/CPython, or cooperatively on the
-loop when `_thread` is absent. It was split out of `../pico2-boiler` (the
-Outhouse framework), whose single asyncio loop and `LoopRunner` let one slow
-tick or a 700 ms crypto verify stall everything. See
-`docs/notes/original-idea.md` for the background and the DeepSeek PDF it came
-from. Outhouse is the intended first consumer
+loop when `_thread` is absent. It was split out of the Outhouse Framework,
+whose single asyncio loop and `LoopRunner` let one slow tick or a 700 ms crypto
+verify stall everything. See `docs/notes/original-idea.md` for the background
+and the approach. The Outhouse Framework is the intended first consumer
 (`docs/todos/outhouse-integration.md`).
+
+In docs, call it "the Outhouse Framework" and don't use relative paths to its
+repo (no `../pico2-boiler`): name its files as "the Outhouse Framework's
+`docs/...`".
 
 Target is MicroPython (1.27 on Pico 2, 1.28 on ESP32); CPython is the dev/test
 host. Pure Python, no build step.
@@ -81,5 +84,5 @@ mpremote run tests/ad-hoc/probe-caps.py
 ```
 
 `deploy.py` is intentionally minimal (skips `__pycache__/`, `*.md`).
-`../pico2-boiler/tools/deploy` has the full tool (`--mpy`, stale pruning). See
+The Outhouse Framework's `tools/deploy` has the full tool (`--mpy`, stale pruning). See
 `docs/todos/tooling.md` before porting pieces of it.

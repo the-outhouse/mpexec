@@ -3,7 +3,7 @@
 **Status:** idea (captured 2026-11-14; port facts checked against MicroPython
 master the same day)
 **Background:** [../notes/esp32.md](../notes/esp32.md)
-**Relates to:** `../pico2-boiler/docs/todos/freeze-tool.md` (it already builds
+**Relates to:** the Outhouse Framework's `docs/todos/freeze-tool.md` (it already builds
 custom esp32 firmware for d1mini), [hardware-verification.md](hardware-verification.md)
 
 ## What the stock port does (verified in source)
@@ -14,8 +14,7 @@ custom esp32 firmware for d1mini), [hardware-verification.md](hardware-verificat
 - `ports/esp32/mpthreadport.c`: `_thread` threads are created with
   `xTaskCreatePinnedToCore(..., MP_THREAD_PRIORITY, ..., MP_TASK_COREID)`, i.e.
   **already pinned, to the same core as the main task**, at priority
-  `ESP_TASK_PRIO_MIN + 1`. (The DeepSeek chat said they're created unpinned via
-  `xTaskCreate`. That's wrong.)
+  `ESP_TASK_PRIO_MIN + 1`.
 - `ports/esp32/mpconfigport.h`: `MICROPY_PY_THREAD_GIL (1)`,
   `MICROPY_PY_THREAD_GIL_VM_DIVISOR (32)`.
 
@@ -65,7 +64,7 @@ build that *didn't* repin the thread. The firmware needs a marker (a frozen
 ## Suggested order
 
 1. Patch both changes and disable the IDLE0 WDT check; build for d1mini with
-   pico2-boiler's freeze tool.
+   the Outhouse Framework's freeze tool.
 2. Run `tests/ad-hoc/probe-caps.py` and `src/main.py`. Expect thread-backend lag
    near zero *and* job time unaffected by loop load.
 3. Soak test: allocation-heavy jobs on both cores with WiFi traffic, for hours.

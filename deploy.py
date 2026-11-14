@@ -6,9 +6,9 @@
     ./deploy.py --dry-run         # list what would be copied; copy nothing
     ./deploy.py --run             # run main.py after copying (output streams back)
 
-Skips __pycache__/ and *.md, which ../pico2-boiler learnt the hard way roughly
-doubles a naive `mpremote cp -r`. Deliberately minimal — see
-docs/todos/README.md for when to borrow pico2-boiler's full deploy tool.
+Skips __pycache__/ and *.md, which the Outhouse Framework learnt the hard way
+roughly doubles a naive `mpremote cp -r`. Deliberately minimal — see
+docs/todos/tooling.md for when to borrow the Outhouse Framework's full deploy tool.
 
 Requires the project's dependencies (pip install -r requirements.in).
 """

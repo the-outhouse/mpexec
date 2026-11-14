@@ -4,8 +4,8 @@
 **Area:** `deploy.py`
 
 `deploy.py` here is deliberately minimal: it walks `src/`, skips `__pycache__`
-and `*.md`, makes the dirs and `mpremote fs cp`s each file. `../pico2-boiler`'s
-`tools/deploy/` does much more (per-board config matching, keys, stale-file
+and `*.md`, makes the dirs and `mpremote fs cp`s each file. The Outhouse
+Framework's `tools/deploy/` does much more (per-board config matching, keys, stale-file
 pruning, `--minify`, `--mpy` with an ABI check and shadowing-source removal),
 and `tools/freeze/` builds frozen firmware.
 

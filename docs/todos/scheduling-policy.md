@@ -12,7 +12,7 @@ would matter:
   `yield`.
 - **Back-pressure.** `Executor(max_pending=N)`: `submit()` raises (or an
   `async submit` waits) when the queue is full, so a flood can't eat the heap.
-  Outhouse's handshake DoS is the motivating case.
+  The Outhouse Framework's handshake DoS is the motivating case.
 - **Priorities.** Two queues (urgent, bulk) drained urgent-first. Cheap to add
   to `WorkQueue`.
 - **Core 0 helps out.** When core 1 is busy and the queue is deep, core 0 could

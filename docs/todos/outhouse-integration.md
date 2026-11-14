@@ -1,14 +1,14 @@
-# Use mpexec from Outhouse (../pico2-boiler)
+# Use mpexec from the Outhouse Framework
 
 **Status:** idea (captured 2026-11-14)
-**Area (that repo):** `lib/crypto/`, `lib/net/signing.py`,
+**Area (in the Outhouse Framework):** `lib/crypto/`, `lib/net/signing.py`,
 `lib/runtime/loop_runner.py`, `lib/services.py`
-**Relates to:** that repo's `docs/todos/event-loop-isolation.md` (option 2,
+**Relates to:** the Outhouse Framework's `docs/todos/event-loop-isolation.md` (option 2,
 "crypto worker thread", is exactly this) and `docs/todos/loop-runner.md`
 
 ## Shape
 
-Outhouse ships `lib/mpexec/` as a vendored dependency (like Microdot), builds one
+The Outhouse Framework ships `lib/mpexec/` as a vendored dependency (like Microdot), builds one
 `Executor` as a DI service at startup (one per board: rp2 allows one extra
 thread) and starts it inside its loop.
 
@@ -37,7 +37,7 @@ still means a queue that grows without limit.
 events = await executor.run(tick) if offload else tick()
 ```
 
-Only for ticks that are pure computation. Most Outhouse ticks touch hardware
+Only for ticks that are pure computation. Most Outhouse Framework ticks touch hardware
 (OneWire, SPI, the broker), which must stay on core 0 (see
 [rp2-core1-hazards.md](rp2-core1-hazards.md)). The datasource JSON parsing is a
 candidate, *after* its I/O has been done on core 0.
@@ -51,5 +51,5 @@ Two things this rules out:
 - **The LCD and the piezo.** Both looked like candidates, but neither is
   CPU-bound. The LCD redraw waits on I2C (about 500 single-byte `writeto`s per
   full 20×4 paint), and a tune is timed output. Both are fixed on core 0 (see
-  the README's "What is *not* a job" section, and in Outhouse,
+  the README's "What is *not* a job" section, and in the Outhouse Framework,
   `docs/todos/lcd-i2c-render.md` and `docs/todos/piezo-async.md`).

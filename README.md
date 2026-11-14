@@ -44,6 +44,36 @@ asyncio.run(main())
   shared between the cores. Keep hardware, networking and file I/O on core 0.
   See `docs/todos/rp2-core1-hazards.md`.
 
+## What is *not* a job
+
+mpexec is for **CPU-bound** work: the loop is stalled because Python is busy
+computing. If the stall comes from waiting on a bus, on hardware or on time
+passing, a second core doesn't help and usually hurts. There is one worker per
+board and it runs jobs strictly in order, so a job that sits waiting holds up
+every job queued behind it.
+
+| Workload | Bound by | Use instead |
+|---|---|---|
+| Signature verify, ECDH, hashing, parsing a fetched payload | CPU | **a job** |
+| Character-LCD redraw over I2C | bus transfers | on core 0: write only what changed, batch the bytes into a few `writeto` calls, `await asyncio.sleep(0)` between rows |
+| Piezo tune, LED pattern, any timed output sequence | time | PWM for the waveform + `await asyncio.sleep_ms()` between steps; `machine.Timer` or rp2 PIO if the timing must survive a stalled loop |
+| Sensor reads, sockets, flash writes | hardware I/O | stay on core 0 (see the hazards doc) |
+| Anything that runs "forever" (a supervisor, a polling loop) | — | its own asyncio task; a job that never returns blocks the worker for good |
+
+Rules of thumb:
+
+- **Don't share a peripheral across cores.** `machine.I2C` / `SPI` objects
+  aren't safe to drive from two cores at once. A job that touches the LCD's bus
+  will corrupt transactions from anything core 0 has on the same bus.
+- **Don't pass a bound method of a live object.** `executor.run(manager.tick)`
+  runs `tick` on core 1 while core 0 keeps reading and writing the same
+  manager's dicts and lists, with no GIL in between. Give the job a snapshot
+  and let it return fresh data, then apply that data on the loop.
+- **Don't sleep in a job.** `time.sleep_ms` on the worker does free the CPU, but
+  it holds the only lane while it waits. A job that needs to wait has been
+  split in the wrong place: do the waiting on the loop and submit only the
+  computation.
+
 ## Running
 
 ```shell
@@ -55,4 +85,4 @@ mpremote run tests/ad-hoc/probe-caps.py     # what does this board really offer?
 mpremote run src/main.py                    # the demo, on the board
 ```
 
-Flashing MicroPython onto a Pico 2 / ESP32 is covered in `../pico2-boiler/README.md`.
+Flashing MicroPython onto a Pico 2 / ESP32 is covered in the Outhouse Framework's README.

@@ -6,8 +6,7 @@
 ## Short answer
 
 Probably yes, on the dual-core chips (ESP32 such as the d1mini, S3, P4), with
-custom firmware. It takes **two** firmware changes, not the one the DeepSeek
-conversation described. Single-core chips (S2, C2, C3, C5, C6, H2) have nothing
+custom firmware. It takes **two** firmware changes. Single-core chips (S2, C2, C3, C5, C6, H2) have nothing
 to gain.
 
 ## What stock firmware does
@@ -20,8 +19,7 @@ From the esp32 port sources:
 - `ports/esp32/mpthreadport.c`: `_thread` threads are created with
   `xTaskCreatePinnedToCore(..., MP_THREAD_PRIORITY, ..., MP_TASK_COREID)`, i.e.
   **already pinned to core 1**, the same core as the main task, at priority
-  `ESP_TASK_PRIO_MIN + 1`. The DeepSeek chat said threads are created unpinned
-  with `xTaskCreate`. That's wrong.
+  `ESP_TASK_PRIO_MIN + 1`.
 - `ports/esp32/mpconfigport.h`: `MICROPY_PY_THREAD_GIL (1)`, handing over the
   GIL every 32 VM jumps (`MICROPY_PY_THREAD_GIL_VM_DIVISOR`).
 
@@ -78,5 +76,5 @@ one Python worker on core 0, really in parallel.
 
 Measure the Pico 2 first ([../todos/hardware-verification.md](../todos/hardware-verification.md)).
 It's free, and it's the baseline a patched ESP32 should match. Then build the
-d1mini firmware with pico2-boiler's freeze tool and run the soak test. That test
+d1mini firmware with the Outhouse Framework's freeze tool and run the soak test. That test
 decides go or no-go.
