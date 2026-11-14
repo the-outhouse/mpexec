@@ -7,10 +7,14 @@
 rp2 runs the worker with no GIL, which is the point, but also the risk. Known
 or suspected hazards (all to confirm on hardware):
 
-- **Shared heap and GC.** Both cores allocate from one heap. A collection
-  triggered on either core pauses allocation on the other, so a job that
-  allocates heavily can still stall the loop. Hot paths should preallocate
-  (`bytearray`, `memoryview`) and the best jobs are "bytes in, bytes out".
+- **Shared heap and GC.** *Measured on the Pico 2 W*
+  ([hardware-verification.md](hardware-verification.md)): a collection on
+  either core blocks only the other core's *allocations*, not its execution.
+  The asyncio loop allocates, though, so each collection an allocating job
+  triggers stalls the loop for that collection's full length: ~5 ms with a
+  small live heap, ~20 ms with ~167 KB live. An allocation-free job costs the
+  loop nothing. Hot paths should preallocate (`bytearray`, `memoryview`) and
+  the best jobs are "bytes in, bytes out".
 - **Shared mutable objects.** No GIL means a list or dict touched by both cores
   can be corrupted. Jobs should take arguments by value and return a fresh
   result. mpexec only shares the `Job` itself, written by the worker before the
@@ -28,5 +32,8 @@ or suspected hazards (all to confirm on hardware):
 - Document a "core-1-safe job" checklist in the README (start here).
 - A debug mode that wraps the job in `gc.mem_free()` before/after and warns if
   it allocated more than N bytes.
-- Optionally run `gc.collect()` on core 0 just before handing a job over, so a
-  collection is less likely to land mid-job.
+- ~~Optionally run `gc.collect()` on core 0 just before handing a job over.~~
+  Measured: it makes things worse, because it stalls the loop on every handoff.
+  `gc.threshold()` helps only with a small live heap and hurts badly with a
+  large one, so mpexec shouldn't set it either. Details in
+  [hardware-verification.md](hardware-verification.md).

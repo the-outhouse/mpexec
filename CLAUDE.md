@@ -27,7 +27,7 @@ host. Pure Python, no build step.
   and `src/main.py` put `src/lib` on the path to match.
 - `src/main.py` — demo: loop lag per backend under a CPU-bound job.
 - `tests/lib/mpexec/*Test.py` — unittest suite. `tests/ad-hoc/` holds on-device
-  scripts (`probe-caps.py`).
+  scripts (`probe-caps.py`, `gc-stall.py`, `gc-tuning.py`).
 - `docs/notes/` — background. `docs/todos/` — one sketch per idea with a
   **Status:** line, indexed in `docs/todos/README.md`.
 
@@ -40,8 +40,9 @@ host. Pure Python, no build step.
 - `caps.py` — `probe()` returns `Capabilities(platform, threads, gil, cores)`
   whose `threading` is `parallel` / `timesliced` / `none`. GIL comes from
   `sys.implementation._thread` (`"GIL"`/`"unsafe"`) with a `sys.platform`
-  fallback; esp32 core count comes from `os.uname().machine`. **None of this has
-  been verified on hardware yet** (`docs/todos/hardware-verification.md`).
+  fallback; esp32 core count comes from `os.uname().machine`. Verified on a
+  Pico 2 W (1.28) only. ESP32 and RP2040 are untested
+  (`docs/todos/hardware-verification.md`).
 - `workqueue.py` — `WorkQueue`: single-consumer FIFO. The worker *blocks* on a
   lock when the queue is empty (no polling). `_waiting` makes `put()` release
   `_avail` only when it's held, because releasing an unlocked lock raises on
