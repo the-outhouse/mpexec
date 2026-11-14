@@ -70,12 +70,20 @@ def _cores():
         return 2
     if sys.platform == "esp32":
         import os
-        machine = os.uname().machine.upper().replace("-", "")
-        for chip in _SINGLE_CORE_ESP32:
-            if chip in machine:
-                return 1
-        return 2
+        return _esp32_cores(os.uname().machine)
     return 1
+
+
+def _esp32_cores(machine):
+    """Core count from esp32's ``os.uname().machine``, "<board> with <mcu>".
+
+    Only the MCU after the last " with " counts: the board name can mention
+    a coprocessor, e.g. a P4 board whose WiFi is an external ESP32-C6."""
+    mcu = machine.rsplit(" with ", 1)[-1].upper().replace("-", "")
+    for chip in _SINGLE_CORE_ESP32:
+        if chip in mcu:
+            return 1
+    return 2
 
 
 def probe():
