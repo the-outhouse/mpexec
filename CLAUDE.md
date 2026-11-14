@@ -41,7 +41,7 @@ host. Pure Python, no build step.
   whose `threading` is `parallel` / `timesliced` / `none`. GIL comes from
   `sys.implementation._thread` (`"GIL"`/`"unsafe"`) with a `sys.platform`
   fallback; esp32 core count comes from `os.uname().machine`. Verified on a
-  Pico 2 W (1.28) only. ESP32 and RP2040 are untested
+  Pico 2 W (1.28) and a Pico RP2040 (1.27). ESP32 is untested
   (`docs/todos/hardware-verification.md`).
 - `workqueue.py` — `WorkQueue`: single-consumer FIFO. The worker *blocks* on a
   lock when the queue is empty (no polling). `_waiting` makes `put()` release

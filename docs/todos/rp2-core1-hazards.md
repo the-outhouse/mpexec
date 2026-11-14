@@ -12,7 +12,7 @@ or suspected hazards (all to confirm on hardware):
   either core blocks only the other core's *allocations*, not its execution.
   The asyncio loop allocates, though, so each collection an allocating job
   triggers stalls the loop for that collection's full length: ~5 ms with a
-  small live heap, ~20 ms with ~167 KB live. An allocation-free job costs the
+  small live heap, ~20 ms with ~167 KB live (RP2040: ~7 ms and ~31 ms). An allocation-free job costs the
   loop nothing. Hot paths should preallocate (`bytearray`, `memoryview`) and
   the best jobs are "bytes in, bytes out".
 - **Shared mutable objects.** No GIL means a list or dict touched by both cores
@@ -34,6 +34,7 @@ or suspected hazards (all to confirm on hardware):
   it allocated more than N bytes.
 - ~~Optionally run `gc.collect()` on core 0 just before handing a job over.~~
   Measured: it makes things worse, because it stalls the loop on every handoff.
-  `gc.threshold()` helps only with a small live heap and hurts badly with a
-  large one, so mpexec shouldn't set it either. Details in
+  `gc.threshold()` helped only on the Pico 2 with a small live heap. On the
+  RP2040 it didn't help at all, and on both boards it hurts badly with a
+  large live heap, so mpexec shouldn't set it either. Details in
   [hardware-verification.md](hardware-verification.md).

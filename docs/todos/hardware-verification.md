@@ -1,6 +1,6 @@
 # Verify the capability table on real boards
 
-**Status:** in progress: Pico 2 W done 2026-11-14, others not run (captured 2026-11-14)
+**Status:** in progress: Pico 2 W done 2026-11-14, Pico (RP2040) done 2026-11-15, ESP32 not run (captured 2026-11-14)
 **Area:** `src/lib/mpexec/caps.py`, `tests/ad-hoc/probe-caps.py`, `src/main.py`
 
 `caps.py` encodes what the port sources say. None of it has been run on
@@ -15,12 +15,12 @@ Paste the output below and correct `caps.py` wherever it disagrees.
 
 | | Pico 2 (RP2350) | Pico (RP2040) | d1mini (ESP32) | single-core ESP32 (C3/C6) |
 |---|---|---|---|---|
-| Firmware | 1.28.0 `RPI_PICO2_W` (2026-04-06) | | | |
-| `sys.implementation._thread` | `"unsafe"` ✓ | expect `"unsafe"` | expect `"GIL"` | expect `"GIL"` |
-| `ThreadSafeFlag` present | yes | | | |
-| `probe()` threading | parallel ✓ | expect parallel | expect timesliced | expect timesliced |
-| worker core (SIO CPUID) | 1 ✓ (loop on 0) | expect 1 | n/a | n/a |
-| main.py worst lag: inline gen / thread / inline blocking | 18 / 1 / 1338 ms | | | |
+| Firmware | 1.28.0 `RPI_PICO2_W` (2026-04-06) | 1.27.0 `RPI_PICO` (2025-12-09) | | |
+| `sys.implementation._thread` | `"unsafe"` ✓ | `"unsafe"` ✓ | expect `"GIL"` | expect `"GIL"` |
+| `ThreadSafeFlag` present | yes | yes | | |
+| `probe()` threading | parallel ✓ | parallel ✓ | expect timesliced | expect timesliced |
+| worker core (SIO CPUID) | 1 ✓ (loop on 0) | 1 ✓ (loop on 0) | n/a | n/a |
+| main.py worst lag: inline gen / thread / inline blocking | 18 / 1 / 1338 ms | 24 / 2 / 2789 ms | | |
 
 ## Pico 2 W run (2026-11-14)
 
@@ -50,6 +50,31 @@ the demo's plain-function wrapper throws away the generator's return value.
 This was the stock Pico 2 W 1.28 build, not the WIZnet 1.27 build, so the
 WIZnet question below is still open. `stack_size()` returned 0, meaning the
 port default.
+
+## Pico (RP2040) run (2026-11-15)
+
+```
+implementation : (name='micropython', version=(1, 27, 0, ''), _machine='Raspberry Pi Pico with RP2040', _mpy=4870, _build='RPI_PICO', _thread='unsafe')
+platform       : rp2
+uname          : (sysname='rp2', nodename='rp2', release='1.27.0', version='v1.27.0 on 2025-12-09 (GNU 14.2.0 MinSizeRel)', machine='Raspberry Pi Pico with RP2040')
+_thread impl   : unsafe
+_thread        : present, stack_size = 0
+ThreadSafeFlag : True
+mem_free       : 237648
+mpexec caps    : Capabilities(platform='rp2', threads=True, gil=False, cores=2, threading='parallel')
+backend        : thread (parallel)
+loop core      : 0
+worker core    : 1
+```
+
+```
+inline  count_primes           result=2262   job=  2990 ms  worst loop lag=   24 ms
+thread  count_primes           result=2262   job=  2979 ms  worst loop lag=    2 ms
+inline  count_primes_blocking  result=None   job=  2811 ms  worst loop lag= 2789 ms
+```
+
+`caps.py` needs no changes for the RP2040 either. It is about 2× slower than
+the RP2350 on the same job, and has ~238 KB free versus ~449 KB.
 
 ## GC stall between cores (Pico 2 W, 2026-11-14)
 
@@ -126,6 +151,49 @@ closely. These are the second run's numbers.
   allocation-free jobs and keeping the program's live heap small. A
   per-application `gc.threshold()` is worth trying only if the live heap is
   known to be small, and should be measured on that application.
+
+### RP2040 (Pico, 1.27, 2026-11-15)
+
+Same scripts, single run. The "heavy" heap is the same ~167 KB live, but on
+this board that is ~70% of the heap (37% on the Pico 2), so it's a harsher
+case.
+
+`gc-stall.py`:
+
+| scenario | light: core0 / core1 | heavy: core0 / core1 |
+|---|---|---|
+| baseline, one core alone | 26 / 87 µs | 29 / 94 µs |
+| both cores, neither allocates | 85 / 20 µs | 105 / 82 µs |
+| core 1 allocates (auto GC) | 88 / 7170 µs | 90 / 33311 µs |
+| core 0 `gc.collect()` back to back, core 1 allocates | 2220 / 2261 µs | 29130 / 58218 µs |
+| asyncio heartbeat, core 1 no-alloc | 1011 µs | 1324 µs |
+| asyncio heartbeat, core 1 allocates | 7585 µs | 31509 µs |
+
+`gc-tuning.py`:
+
+| case | light heap: worst / stalls / work | heavy heap: worst / stalls / work |
+|---|---|---|
+| long, default threshold | 7.1 ms / 10 / 7423 allocs | 31.8 ms / 44 / 5496 allocs |
+| long, `threshold(65536)` | 4.5 ms / 17 / 4874 | 29.8 ms / 37 / 4488 |
+| long, `threshold(16384)` | 3.7 ms / 53 / 6166 | 28.7 ms / 45 / 1315 |
+| long, `threshold(4096)` | 5.9 ms / 95 / 3610 | 28.9 ms / 31 of 35 ticks / 461 |
+| short, default | 10.1 ms / 42 / 1685 ms total | 41.5 ms / 113 / 2866 ms |
+| short, default + pre | 10.5 ms / 60 / 2170 ms | 42.9 ms / 97 / 3524 ms |
+| short, `threshold(16384)` | 8.1 ms / 73 / 2011 ms | 43.7 ms / 263 / 7376 ms |
+| short, `threshold(4096)` | 11.1 ms / 198 / 2838 ms | 93.4 ms / 437 / 18106 ms |
+
+- The core finding is the same: a collection blocks only the other core's
+  allocations, and the asyncio loop allocates, so an allocating core-1 job
+  stalls the loop for a whole collection: ~7 ms with a small live heap,
+  ~31 ms with 167 KB live.
+- **Here `gc.threshold()` doesn't help even with a small live heap.**
+  `threshold(16384)` lowered the worst stall (7.1 → 3.7 ms) but raised the
+  number of ticks over 2 ms from 10 to 53, because a collection on the RP2040
+  costs about 2–3 ms even with little live data. The one good result on the
+  Pico 2 doesn't carry over.
+- A pre-handoff collect is no better than on the Pico 2.
+- Both conclusions above hold more strongly on this board: allocation-free
+  jobs and a small live heap are the only reliable levers.
 
 ## Questions the run should answer
 
