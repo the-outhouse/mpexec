@@ -1,0 +1,85 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Project Overview
+
+`mpexec` is a MicroPython library that runs work off the asyncio loop on the
+best execution lane a board offers: core 1 on rp2 (Pico / Pico 2, no GIL, truly
+parallel), a GIL-timesliced thread on esp32/unix/CPython, or cooperatively on the
+loop when `_thread` is absent. It was split out of `../pico2-boiler` (the
+Outhouse framework), whose single asyncio loop and `LoopRunner` let one slow
+tick or a 700 ms crypto verify stall everything. See
+`docs/notes/original-idea.md` for the background and the DeepSeek PDF it came
+from. Outhouse is the intended first consumer
+(`docs/todos/outhouse-integration.md`).
+
+Target is MicroPython (1.27 on Pico 2, 1.28 on ESP32); CPython is the dev/test
+host. Pure Python, no build step.
+
+## Layout
+
+- `src/lib/mpexec/` — the library. It deploys to `/lib/mpexec` on the board, so
+  it's imported as `import mpexec` (`/lib` is on MicroPython's `sys.path`). Tests
+  and `src/main.py` put `src/lib` on the path to match.
+- `src/main.py` — demo: loop lag per backend under a CPU-bound job.
+- `tests/lib/mpexec/*Test.py` — unittest suite. `tests/ad-hoc/` holds on-device
+  scripts (`probe-caps.py`).
+- `docs/notes/` — background. `docs/todos/` — one sketch per idea with a
+  **Status:** line, indexed in `docs/todos/README.md`.
+
+## Architecture (`src/lib/mpexec/`)
+
+- `compat.py` — the only place that branches on MicroPython vs CPython:
+  `_thread` (may be `None`), `ticks_ms`/`ticks_diff`, and `ThreadSafeFlag`
+  (built into MicroPython's asyncio; a `call_soon_threadsafe` shim on CPython
+  that must be constructed inside the running loop).
+- `caps.py` — `probe()` returns `Capabilities(platform, threads, gil, cores)`
+  whose `threading` is `parallel` / `timesliced` / `none`. GIL comes from
+  `sys.implementation._thread` (`"GIL"`/`"unsafe"`) with a `sys.platform`
+  fallback; esp32 core count comes from `os.uname().machine`. **None of this has
+  been verified on hardware yet** (`docs/todos/hardware-verification.md`).
+- `workqueue.py` — `WorkQueue`: single-consumer FIFO. The worker *blocks* on a
+  lock when the queue is empty (no polling). `_waiting` makes `put()` release
+  `_avail` only when it's held, because releasing an unlocked lock raises on
+  MicroPython.
+- `job.py` — `Job`: plain or generator function. `run()` (thread side) drains
+  a generator to its `return` value; `run_cooperative(slice_ms)` (loop side)
+  `await asyncio.sleep(0)`s at the job's yields once `slice_ms` has passed.
+  Coroutine jobs are rejected on CPython. On MicroPython they're
+  indistinguishable from generators, so don't pass them. Results are read via
+  `await job.wait()`. `Job` deliberately has no `__await__`, because that can't
+  be written portably across the two runtimes.
+- `backends.py` — `ThreadBackend`: one worker thread (core 1 on rp2) fed by
+  the `WorkQueue`. Finished jobs go onto a lock-guarded done-list plus one
+  `ThreadSafeFlag`. A pump task on the loop resolves each job's `asyncio.Event`,
+  so the worker never touches loop-owned objects. `stop()` queues a sentinel:
+  queued jobs still run, and the thread exits (freeing core 1).
+  `InlineBackend` runs jobs one at a time in a loop task.
+- `executor.py` — `Executor(backend="auto"|"thread"|"inline", caps=None,
+  allow_timesliced=True, slice_ms=10)`. `start()` must be called inside the
+  running loop (or use `async with`). `submit()` returns a `Job`; `await
+  run()` returns the result. `caps=` injects a fake board for tests.
+
+Constraints that shape the design:
+
+- **rp2 allows exactly one extra thread.** One `ThreadBackend` per board at a
+  time, and nothing else may be using core 1.
+- **No GIL on rp2.** Only the `Job` crosses cores, written before the done-list
+  hand-off and read after it. Jobs should be bytes in, bytes out, and not touch
+  hardware, sockets (WIZnet stays on core 0) or flash.
+  `docs/todos/rp2-core1-hazards.md`.
+
+## Commands
+
+```shell
+python tests/run_tests.py        # discovers tests/**/*Test.py
+python tests/run_tests.py -v
+python src/main.py               # desktop demo
+./deploy.py [-d /dev/ttyACM0] [--dry-run] [--run]   # mpremote copy of src/
+mpremote run tests/ad-hoc/probe-caps.py
+```
+
+`deploy.py` is intentionally minimal (skips `__pycache__/`, `*.md`).
+`../pico2-boiler/tools/deploy` has the full tool (`--mpy`, stale pruning). See
+`docs/todos/tooling.md` before porting pieces of it.

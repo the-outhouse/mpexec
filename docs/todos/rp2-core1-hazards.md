@@ -1,0 +1,32 @@
+# What a job may safely do on rp2's core 1
+
+**Status:** idea (captured 2026-11-14)
+**Area:** `src/lib/mpexec/backends.py` (`ThreadBackend`), user docs
+**Prereq:** [hardware-verification.md](hardware-verification.md)
+
+rp2 runs the worker with no GIL, which is the point, but also the risk. Known
+or suspected hazards (all to confirm on hardware):
+
+- **Shared heap and GC.** Both cores allocate from one heap. A collection
+  triggered on either core pauses allocation on the other, so a job that
+  allocates heavily can still stall the loop. Hot paths should preallocate
+  (`bytearray`, `memoryview`) and the best jobs are "bytes in, bytes out".
+- **Shared mutable objects.** No GIL means a list or dict touched by both cores
+  can be corrupted. Jobs should take arguments by value and return a fresh
+  result. mpexec only shares the `Job` itself, written by the worker before the
+  done-list hand-off and read by the loop after it.
+- **Flash writes pause the other core.** Writing to the filesystem (logging,
+  config) from either side briefly freezes both. Keep file I/O off core 1.
+- **Peripherals.** Pin IRQs registered from core 1 are reportedly unsupported on
+  the RP2350, and the WIZnet SPI socket stack isn't built for two-core use: all
+  networking stays on core 0.
+- **Exceptions on core 1** are caught and re-raised in the awaiter, but a hard
+  fault there can take the whole board down, and Ctrl-C only interrupts core 0.
+
+## Possible mpexec responses
+
+- Document a "core-1-safe job" checklist in the README (start here).
+- A debug mode that wraps the job in `gc.mem_free()` before/after and warns if
+  it allocated more than N bytes.
+- Optionally run `gc.collect()` on core 0 just before handing a job over, so a
+  collection is less likely to land mid-job.

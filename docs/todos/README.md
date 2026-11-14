@@ -1,0 +1,27 @@
+# Todos
+
+Sketches for work not yet done, one file per idea, each opening with a
+**Status:** line. When one lands, mark it DONE with the date (its decisions
+become the record), or fold the useful background into `docs/notes/`.
+
+## Current sketches
+
+- [hardware-verification.md](hardware-verification.md) — run
+  `tests/ad-hoc/probe-caps.py` and `src/main.py` on each board and confirm what
+  `caps.py` assumes (the `sys.implementation._thread` values, core counts, the
+  worker really being on core 1). **Do this first**: everything else rests on it.
+- [rp2-core1-hazards.md](rp2-core1-hazards.md) — what is and isn't safe to do
+  from a job on core 1 (shared heap/GC, flash writes, IRQs, WIZnet SPI), and how
+  mpexec should guard or document it.
+- [outhouse-integration.md](outhouse-integration.md) — how `../pico2-boiler`
+  would consume mpexec: crypto verify/ECDH as the first offloaded job, then
+  heavy `LoopRunner` ticks.
+- [scheduling-policy.md](scheduling-policy.md) — beyond one FIFO lane:
+  priorities, cancelling queued jobs, back-pressure, and letting core 0 help
+  out when core 1's queue backs up.
+- [esp32-pinned-core.md](esp32-pinned-core.md) — custom esp32 firmware that pins
+  a worker to the core MicroPython doesn't use; the GIL still limits it to C
+  code that releases the lock.
+- [tooling.md](tooling.md) — when to borrow `../pico2-boiler`'s deploy and freeze
+  tools (`--mpy`, stale-file pruning, frozen firmware) instead of the minimal
+  `deploy.py`.

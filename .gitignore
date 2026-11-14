@@ -1,0 +1,15 @@
+# Log files
+*.log
+
+# JetBrains IDE
+.idea/
+
+# Byte-compiled / optimized
+__pycache__/
+*.py[cod]
+*.mpy
+
+# Environments
+.env
+.venv
+venv/
