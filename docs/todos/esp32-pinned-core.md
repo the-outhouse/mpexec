@@ -1,10 +1,20 @@
 # Custom esp32 firmware: Python on both cores
 
 **Status:** idea (captured 2026-11-14; port facts checked against MicroPython
-master the same day)
+master the same day). Target board: ESP32-P4 + C6 (decided 2026-11-15); d1mini
+is a curiosity.
 **Background:** [../notes/esp32.md](../notes/esp32.md)
 **Relates to:** the Outhouse Framework's `docs/todos/freeze-tool.md` (it already builds
-custom esp32 firmware for d1mini), [hardware-verification.md](hardware-verification.md)
+custom esp32 firmware for d1mini, but not yet for P4), [hardware-verification.md](hardware-verification.md)
+
+## Why the P4 + C6 first
+
+On a P4 whose radio is an external ESP32-C6, the WiFi/BLE driver tasks don't
+run on the P4, so a core-0 worker shares its core only with lwIP and the
+`esp_hosted` transport. The P4 is also the fastest of these chips, at 400 MHz.
+The d1mini's core 0 carries the full radio stack, which makes it the worst
+case. It's worth running afterwards for comparison, not as the target.
+Background: [../notes/esp32.md](../notes/esp32.md#esp32-p4--c6-the-target-board).
 
 ## What the stock port does (verified in source)
 
@@ -49,7 +59,9 @@ loop on core 1, truly parallel.
   the other core's live references. rp2 shows the VM can do it, but this needs
   stress-testing on esp32 (allocation-heavy jobs on both cores for hours).
 - **Heap.** d1mini has ~146 KB of Python heap with WiFi up, and the worker's
-  stack comes out of that budget.
+  stack comes out of that budget. The P4 has PSRAM to spare, but a large live
+  heap makes each collection, and so each loop stall from an allocating job,
+  longer.
 - **Chips.** ESP32, S3 and P4 are dual-core. S2, C2, C3, C5, C6 and H2 are
   single-core, so there is nothing to gain on those.
 
@@ -63,10 +75,17 @@ build that *didn't* repin the thread. The firmware needs a marker (a frozen
 
 ## Suggested order
 
-1. Patch both changes and disable the IDLE0 WDT check; build for d1mini with
-   the Outhouse Framework's freeze tool.
+0. On a P4 + C6 board with **stock** `ESP32_GENERIC_P4` C6 WiFi firmware, run
+   `probe-caps.py` (expect timesliced, 2 cores: check the machine string),
+   `main.py`, `gc-stall.py` and `gc-tuning.py`. That gives the baseline and the
+   PSRAM GC cost.
+1. Patch both changes and disable the IDLE0 WDT check, then build for the P4
+   (the Outhouse Framework's freeze tool needs a P4 board config first).
 2. Run `tests/ad-hoc/probe-caps.py` and `src/main.py`. Expect thread-backend lag
    near zero *and* job time unaffected by loop load.
-3. Soak test: allocation-heavy jobs on both cores with WiFi traffic, for hours.
+3. Soak test: allocation-heavy jobs on both cores with WiFi traffic through
+   the C6, for hours.
    This is the real go/no-go.
 4. Only then add the firmware marker to `caps.py`.
+5. Optionally, repeat on the d1mini to see what sharing core 0 with the radio
+   costs.

@@ -20,9 +20,9 @@ become the record), or fold the useful background into `docs/notes/`.
 - [scheduling-policy.md](scheduling-policy.md) — beyond one FIFO lane:
   priorities, cancelling queued jobs, back-pressure, and letting core 0 help
   out when core 1's queue backs up.
-- [esp32-pinned-core.md](esp32-pinned-core.md) — custom esp32 firmware that pins
-  a worker to the core MicroPython doesn't use; the GIL still limits it to C
-  code that releases the lock.
+- [esp32-pinned-core.md](esp32-pinned-core.md) — custom esp32 firmware (worker
+  pinned to the other core, GIL off) so Python runs on both cores. Target is
+  an ESP32-P4 with a C6 radio coprocessor; the d1mini is a curiosity.
 - [tooling.md](tooling.md) — when to borrow the Outhouse Framework's deploy
   and freeze tools (`--mpy`, stale-file pruning, frozen firmware) instead of
   the minimal `deploy.py`.

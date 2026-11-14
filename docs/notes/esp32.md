@@ -7,7 +7,8 @@
 
 Probably yes, on the dual-core chips (ESP32 such as the d1mini, S3, P4), with
 custom firmware. It takes **two** firmware changes. Single-core chips (S2, C2, C3, C5, C6, H2) have nothing
-to gain.
+to gain. The **ESP32-P4 with an ESP32-C6 radio coprocessor** is the target
+(see below). The d1mini is a curiosity.
 
 ## What stock firmware does
 
@@ -61,6 +62,41 @@ one Python worker on core 0, really in parallel.
 - **Heap.** d1mini has about 146 KB of Python heap with WiFi up, and the
   worker's stack comes out of that.
 
+## ESP32-P4 + C6: the target board
+
+Some P4 boards have no radio of their own. An ESP32-C6 next to the P4 does
+WiFi and BLE, connected over SDIO through Espressif's `esp_hosted`.
+MicroPython ships `ESP32_GENERIC_P4` firmware with "C6 WiFi/BLE" variants for
+these (stable from v1.29). Why it's the better target:
+
+- **Core 0 is much quieter.** The WiFi/BLE driver tasks that would preempt a
+  core-0 worker on a d1mini run on the C6 instead. lwIP and the `esp_hosted`
+  transport task still run on the P4, so the worker shares the core with
+  network traffic, but not with the radio itself.
+- **Faster.** Two RISC-V cores at up to 400 MHz, versus 240 MHz on the ESP32
+  and 150 MHz on the RP2350.
+- **More memory.** P4 boards usually have many MB of PSRAM, versus the
+  d1mini's ~146 KB of Python heap with WiFi up.
+
+What it doesn't change:
+
+- **Stock firmware is still timesliced.** Pinning and the GIL have nothing to
+  do with the radio, so both firmware changes above are still needed.
+- **A bigger heap means longer GC stalls, unless jobs stay allocation-free.**
+  On both Picos a collection's length grew with the live data, and an
+  allocating core-1 job stalled the loop for the whole collection
+  ([../todos/hardware-verification.md](../todos/hardware-verification.md)).
+  PSRAM is slower than internal RAM, so a program keeping a lot alive on a
+  multi-MB heap could see far longer stalls than the Picos' 20–30 ms. Run
+  `tests/ad-hoc/gc-stall.py` on stock firmware first. Those numbers apply
+  unchanged once the worker moves to core 0.
+- **The task watchdog problem is the same.**
+
+`caps.py` detail: on esp32, `os.uname().machine` is `"<board> with <mcu>"`,
+and a P4 board name can mention the C6 coprocessor. `_esp32_cores()` reads
+only the MCU after the last " with ", so the C6 doesn't make the P4 look
+single-core. The exact P4 machine string hasn't been seen on hardware yet.
+
 ## What it means for mpexec
 
 - No library change is needed to *use* the core: the existing `ThreadBackend`
@@ -74,7 +110,8 @@ one Python worker on core 0, really in parallel.
 
 ## Recommendation
 
-Measure the Pico 2 first ([../todos/hardware-verification.md](../todos/hardware-verification.md)).
-It's free, and it's the baseline a patched ESP32 should match. Then build the
-d1mini firmware with the Outhouse Framework's freeze tool and run the soak test. That test
-decides go or no-go.
+Both Picos are measured ([../todos/hardware-verification.md](../todos/hardware-verification.md)),
+and they're the baseline a patched ESP32 should match. Next, run the probe
+scripts on a P4 + C6 board with stock firmware, then build patched P4 firmware
+and run the soak test. That test decides go or no-go. The d1mini can follow
+as a curiosity, because sharing core 0 with the radio is the worst case.

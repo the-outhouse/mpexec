@@ -13,14 +13,14 @@ mpremote run src/main.py                  # loop lag per backend under a CPU job
 
 Paste the output below and correct `caps.py` wherever it disagrees.
 
-| | Pico 2 (RP2350) | Pico (RP2040) | d1mini (ESP32) | single-core ESP32 (C3/C6) |
-|---|---|---|---|---|
-| Firmware | 1.28.0 `RPI_PICO2_W` (2026-04-06) | 1.27.0 `RPI_PICO` (2025-12-09) | | |
-| `sys.implementation._thread` | `"unsafe"` ✓ | `"unsafe"` ✓ | expect `"GIL"` | expect `"GIL"` |
-| `ThreadSafeFlag` present | yes | yes | | |
-| `probe()` threading | parallel ✓ | parallel ✓ | expect timesliced | expect timesliced |
-| worker core (SIO CPUID) | 1 ✓ (loop on 0) | 1 ✓ (loop on 0) | n/a | n/a |
-| main.py worst lag: inline gen / thread / inline blocking | 18 / 1 / 1338 ms | 24 / 2 / 2789 ms | | |
+| | Pico 2 (RP2350) | Pico (RP2040) | ESP32-P4 + C6 | d1mini (ESP32) | single-core ESP32 (C3/C6) |
+|---|---|---|---|---|---|
+| Firmware | 1.28.0 `RPI_PICO2_W` (2026-04-06) | 1.27.0 `RPI_PICO` (2025-12-09) | stock `ESP32_GENERIC_P4` C6 WiFi | | |
+| `sys.implementation._thread` | `"unsafe"` ✓ | `"unsafe"` ✓ | expect `"GIL"` | expect `"GIL"` | expect `"GIL"` |
+| `ThreadSafeFlag` present | yes | yes | | | |
+| `probe()` threading | parallel ✓ | parallel ✓ | expect timesliced, cores=2 | expect timesliced | expect timesliced |
+| worker core (SIO CPUID) | 1 ✓ (loop on 0) | 1 ✓ (loop on 0) | n/a | n/a | n/a |
+| main.py worst lag: inline gen / thread / inline blocking | 18 / 1 / 1338 ms | 24 / 2 / 2789 ms | | | |
 
 ## Pico 2 W run (2026-11-14)
 
