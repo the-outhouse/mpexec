@@ -1,6 +1,7 @@
 import unittest
 
 from mpexec import NONE, PARALLEL, TIMESLICED, Capabilities, probe
+from mpexec.caps import _esp32_cores
 
 
 class CapabilitiesTest(unittest.TestCase):
@@ -30,6 +31,24 @@ class CapabilitiesTest(unittest.TestCase):
         self.assertGreaterEqual(caps.cores, 1)
         self.assertIn(caps.threading, (PARALLEL, TIMESLICED))
 
+
+class Esp32CoresTest(unittest.TestCase):
+
+    def test_dual_core_esp32(self):
+        self.assertEqual(2, _esp32_cores("Generic ESP32 module with ESP32"))
+
+    def test_single_core_chip(self):
+        self.assertEqual(1, _esp32_cores("ESP32C3 module with ESP32C3"))
+        self.assertEqual(1, _esp32_cores("ESP32-C6 board with ESP32-C6"))
+
+    def test_p4_with_c6_coprocessor_is_dual_core(self):
+        # The board name mentions the C6 WiFi coprocessor; the MCU is the P4.
+        self.assertEqual(2, _esp32_cores(
+            "Generic ESP32P4 module with WiFi module of external ESP32C6 with ESP32P4"))
+
+    def test_no_with_falls_back_to_whole_string(self):
+        self.assertEqual(1, _esp32_cores("ESP32S2"))
+        self.assertEqual(2, _esp32_cores("ESP32S3"))
 
 if __name__ == "__main__":
     unittest.main()
