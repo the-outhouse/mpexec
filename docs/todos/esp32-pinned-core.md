@@ -146,8 +146,8 @@ What it shows:
   mutex, and FreeRTOS's recursive mutex costs far more than rp2's
   spinlock-based one. A bignum-heavy loop ran ~3× slower *single-threaded*
   than on stock (3147 vs 1091 ms), and two allocating threads gained
-  nothing. A lighter recursive mutex (an atomic owner + count, falling back to
-  blocking only under contention) is the obvious next firmware change.
+  nothing. A spinning recursive lock like rp2's
+  ([esp32-gc-lock.md](esp32-gc-lock.md)) is the next firmware change.
 - **Shared dicts are unsafe across cores, as on rp2.** The first soak script
   ran in `__main__`. The worker failed at once with `NameError: name 'churn'
   isn't defined`: the main thread was adding new globals (resizing the
@@ -162,6 +162,7 @@ Still to do:
   calling it go.
 - The `caps.py` marker. The `mpexec parallel` board name is a candidate. Today
   a GIL-off build that didn't repin would also read as `parallel`.
-- The lighter recursive mutex, then re-measure allocating jobs.
+- **Next:** the cheaper GC lock, then re-measure allocating jobs. Plan in
+  [esp32-gc-lock.md](esp32-gc-lock.md). Run the long soak on that build.
 - Re-run `gc-tuning.py` on the patched build.
 

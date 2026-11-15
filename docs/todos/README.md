@@ -24,6 +24,9 @@ become the record), or fold the useful background into `docs/notes/`.
   pinned to the other core, GIL off) so Python runs on both cores. Running on
   an Olimex ESP32-P4-DevKit (1.99× on allocation-free jobs); long soak, the
   `caps.py` marker and a cheaper GC mutex still to do.
+- [esp32-gc-lock.md](esp32-gc-lock.md) — **next**: replace the no-GIL
+  firmware's FreeRTOS recursive mutex (every allocation takes it; ~3× slower
+  allocation) with a spinning CAS lock like rp2's, then re-measure.
 - [tooling.md](tooling.md) — when to borrow the Outhouse Framework's deploy
   and freeze tools (`--mpy`, stale-file pruning, frozen firmware) instead of
   the minimal `deploy.py`.
