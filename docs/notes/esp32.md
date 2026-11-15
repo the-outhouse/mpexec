@@ -47,11 +47,10 @@ one Python worker on core 0, really in parallel.
 
 ## ESP32-specific problems
 
-- **Task watchdog.** By default the ESP-IDF task watchdog checks that core 0's
-  idle task gets to run. A CPU-bound worker on core 0 starves it, and the board
-  resets after about 5 s. Turn the check off in the board's sdkconfig
-  (`CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0`), or have the worker sleep briefly
-  (`vTaskDelay` / `sleep_ms(1)`) at its generator-job yield points.
+- **Task watchdog: already handled.** ESP-IDF's task watchdog normally checks
+  that core 0's idle task gets to run, which a CPU-bound worker would starve.
+  MicroPython's `boards/sdkconfig.base` already turns that check off
+  (`CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0=n`).
 - **WiFi shares core 0.** The WiFi, BLE and lwIP tasks run at much higher
   priority and preempt the worker. WiFi should stay healthy and jobs run slower.
   Measure both.
@@ -116,7 +115,9 @@ which the last-split handles.
 ## Recommendation
 
 Both Picos are measured ([../todos/hardware-verification.md](../todos/hardware-verification.md)),
-and they're the baseline a patched ESP32 should match. Next, run the probe
-scripts on a P4 + C6 board with stock firmware, then build patched P4 firmware
-and run the soak test. That test decides go or no-go. The d1mini can follow
+and they're the baseline a patched ESP32 should match. A patched P4 build
+(`firmware/esp32-p4/`) now runs allocation-free Python on both cores at 1.99×,
+but allocation is serialised behind a costly GC mutex. See
+[../todos/esp32-pinned-core.md](../todos/esp32-pinned-core.md#results-on-the-olimex-esp32-p4-devkit-2026-11-15).
+The hours-long soak still decides go or no-go. The d1mini can follow
 as a curiosity, because sharing core 0 with the radio is the worst case.

@@ -27,7 +27,11 @@ host. Pure Python, no build step.
   and `src/main.py` put `src/lib` on the path to match.
 - `src/main.py` — demo: loop lag per backend under a CPU-bound job.
 - `tests/lib/mpexec/*Test.py` — unittest suite. `tests/ad-hoc/` holds on-device
-  scripts (`probe-caps.py`, `gc-stall.py`, `gc-tuning.py`).
+  scripts (`probe-caps.py`, `gc-stall.py`, `gc-tuning.py`, `parallel-check.py`,
+  `gc-soak.py`).
+- `firmware/esp32-p4/` — patch + podman build script for the experimental
+  no-GIL ESP32-P4 firmware (`_thread` on core 0). Build cache in `build/`
+  (gitignored).
 - `docs/notes/` — background. `docs/todos/` — one sketch per idea with a
   **Status:** line, indexed in `docs/todos/README.md`.
 

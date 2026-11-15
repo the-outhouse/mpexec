@@ -1,0 +1,128 @@
+diff --git a/ports/esp32/boards/ESP32_GENERIC_P4/mpconfigvariant_PRE_REV3_MPEXEC.cmake b/ports/esp32/boards/ESP32_GENERIC_P4/mpconfigvariant_PRE_REV3_MPEXEC.cmake
+new file mode 100644
+index 0000000..65f09ba
+--- /dev/null
++++ b/ports/esp32/boards/ESP32_GENERIC_P4/mpconfigvariant_PRE_REV3_MPEXEC.cmake
+@@ -0,0 +1,11 @@
++# mpexec experiment: pre-rev3 P4 with no GIL and _thread pinned to core 0, so
++# a Python worker runs in parallel with the main task on core 1.
++list(APPEND SDKCONFIG_DEFAULTS
++    boards/sdkconfig.p4_pre_rev3
++)
++
++list(APPEND MICROPY_DEF_BOARD
++    MICROPY_HW_BOARD_NAME="Generic ESP32P4 with pre revision 3 chip, mpexec parallel"
++    MICROPY_PY_THREAD_GIL=0
++    MP_THREAD_COREID=0
++)
+diff --git a/ports/esp32/mpconfigport.h b/ports/esp32/mpconfigport.h
+index 45d789f..db5a434 100644
+--- a/ports/esp32/mpconfigport.h
++++ b/ports/esp32/mpconfigport.h
+@@ -83,7 +83,9 @@
+ #define MICROPY_PY_TIME_TIME_TIME_NS        (1)
+ #define MICROPY_PY_TIME_INCLUDEFILE         "ports/esp32/modtime.c"
+ #define MICROPY_PY_THREAD                   (1)
++#ifndef MICROPY_PY_THREAD_GIL
+ #define MICROPY_PY_THREAD_GIL               (1)
++#endif
+ #define MICROPY_PY_THREAD_GIL_VM_DIVISOR    (32)
+ 
+ #define MICROPY_GC_SPLIT_HEAP               (1)
+diff --git a/ports/esp32/mpthreadport.c b/ports/esp32/mpthreadport.c
+index 67917e3..72aacb2 100644
+--- a/ports/esp32/mpthreadport.c
++++ b/ports/esp32/mpthreadport.c
+@@ -41,6 +41,12 @@
+ #define MP_THREAD_DEFAULT_STACK_SIZE                    (MP_THREAD_MIN_STACK_SIZE + MICROPY_STACK_CHECK_MARGIN)
+ #define MP_THREAD_PRIORITY                              (ESP_TASK_PRIO_MIN + 1)
+ 
++// The core that _thread threads are pinned to. A board can set this to the
++// other core (with MICROPY_PY_THREAD_GIL=0) to run Python on both cores.
++#ifndef MP_THREAD_COREID
++#define MP_THREAD_COREID                                MP_TASK_COREID
++#endif
++
+ typedef enum {
+     MP_THREAD_RUN_STATE_NEW,
+     MP_THREAD_RUN_STATE_RUNNING,
+@@ -154,7 +160,7 @@ mp_uint_t mp_thread_create_ex(void *(*entry)(void *), void *arg, size_t *stack_s
+     mp_thread_mutex_lock(&thread_mutex, 1);
+ 
+     // create thread
+-    BaseType_t result = xTaskCreatePinnedToCore(freertos_entry, name, *stack_size / sizeof(StackType_t), arg, priority, &th->id, MP_TASK_COREID);
++    BaseType_t result = xTaskCreatePinnedToCore(freertos_entry, name, *stack_size / sizeof(StackType_t), arg, priority, &th->id, MP_THREAD_COREID);
+     if (result != pdPASS) {
+         mp_thread_mutex_unlock(&thread_mutex);
+         mp_raise_msg(&mp_type_OSError, MP_ERROR_TEXT("can't create thread"));
+@@ -213,6 +219,17 @@ void mp_thread_deinit(void) {
+     assert(thread_entry0.id == xTaskGetCurrentTaskHandle());
+     assert(thread_entry0.next == NULL);
+ 
++    #if MICROPY_PY_THREAD_RECURSIVE_MUTEX
++    // Without the GIL the other threads may be running on the other core.
++    // Hold the qstr and GC locks (in the order qstr_add() takes them) so no
++    // thread is deleted while it holds one. A thread that is running on the
++    // other core isn't deleted at once: it runs on until that core yields,
++    // and may block on one of these locks meanwhile. Giving a lock back
++    // would then wake a deleted task, so the locks are re-created instead.
++    mp_thread_mutex_lock(&MP_STATE_VM(qstr_mutex), 1);
++    mp_thread_recursive_mutex_lock(&MP_STATE_MEM(gc_mutex), 1);
++    #endif
++
+     // Delete all tasks except the main one.
+     mp_thread_mutex_lock(&thread_mutex, 1);
+     for (mp_thread_t *th = thread; th != NULL; th = th->next) {
+@@ -221,10 +238,36 @@ void mp_thread_deinit(void) {
+         }
+     }
+     thread = &thread_entry0;
++
++    #if MICROPY_PY_THREAD_RECURSIVE_MUTEX
++    // Let the other core switch away from the deleted tasks, then start the
++    // locks afresh. Soft reset re-creates them again in gc_init()/qstr_init().
++    vTaskDelay(2);
++    mp_thread_mutex_init(&thread_mutex);
++    mp_thread_mutex_init(&MP_STATE_VM(qstr_mutex));
++    mp_thread_recursive_mutex_init(&MP_STATE_MEM(gc_mutex));
++    #else
+     mp_thread_mutex_unlock(&thread_mutex);
++    #endif
+ 
+     // Give the idle task a chance to run, to clean up any deleted tasks.
+     vTaskDelay(1);
+ }
+ 
++#if MICROPY_PY_THREAD_RECURSIVE_MUTEX
++
++void mp_thread_recursive_mutex_init(mp_thread_recursive_mutex_t *mutex) {
++    mutex->handle = xSemaphoreCreateRecursiveMutexStatic(&mutex->buffer);
++}
++
++int mp_thread_recursive_mutex_lock(mp_thread_recursive_mutex_t *mutex, int wait) {
++    return pdTRUE == xSemaphoreTakeRecursive(mutex->handle, wait ? portMAX_DELAY : 0);
++}
++
++void mp_thread_recursive_mutex_unlock(mp_thread_recursive_mutex_t *mutex) {
++    xSemaphoreGiveRecursive(mutex->handle);
++}
++
++#endif // MICROPY_PY_THREAD_RECURSIVE_MUTEX
++
+ #endif // MICROPY_PY_THREAD
+diff --git a/ports/esp32/mpthreadport.h b/ports/esp32/mpthreadport.h
+index 54e35d6..7013ef4 100644
+--- a/ports/esp32/mpthreadport.h
++++ b/ports/esp32/mpthreadport.h
+@@ -38,6 +38,11 @@ typedef struct _mp_thread_mutex_t {
+     StaticSemaphore_t buffer;
+ } mp_thread_mutex_t;
+ 
++typedef struct _mp_thread_recursive_mutex_t {
++    SemaphoreHandle_t handle;
++    StaticSemaphore_t buffer;
++} mp_thread_recursive_mutex_t;
++
+ void mp_thread_init(void *stack, uint32_t stack_len);
+ void mp_thread_gc_others(void);
+ void mp_thread_deinit(void);

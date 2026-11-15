@@ -21,8 +21,9 @@ become the record), or fold the useful background into `docs/notes/`.
   priorities, cancelling queued jobs, back-pressure, and letting core 0 help
   out when core 1's queue backs up.
 - [esp32-pinned-core.md](esp32-pinned-core.md) — custom esp32 firmware (worker
-  pinned to the other core, GIL off) so Python runs on both cores. Target is
-  an ESP32-P4 with a C6 radio coprocessor; the d1mini is a curiosity.
+  pinned to the other core, GIL off) so Python runs on both cores. Running on
+  an Olimex ESP32-P4-DevKit (1.99× on allocation-free jobs); long soak, the
+  `caps.py` marker and a cheaper GC mutex still to do.
 - [tooling.md](tooling.md) — when to borrow the Outhouse Framework's deploy
   and freeze tools (`--mpy`, stale-file pruning, frozen firmware) instead of
   the minimal `deploy.py`.
