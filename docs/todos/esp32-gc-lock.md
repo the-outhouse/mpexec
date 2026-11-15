@@ -1,6 +1,6 @@
 # A cheaper GC lock for the no-GIL esp32 firmware
 
-**Status:** next (captured 2026-11-15)
+**Status:** steps 1–4 done 2026-11-15; step 5 (write-up in esp32-pinned-core.md) next (captured 2026-11-15)
 **Area:** `firmware/esp32-p4/mpexec-parallel.patch` (`ports/esp32/mpthreadport.[ch]`)
 **Relates to:** [esp32-pinned-core.md](esp32-pinned-core.md#results-on-the-olimex-esp32-p4-devkit-2026-11-15),
 [../../firmware/esp32-p4/README.md](../../firmware/esp32-p4/README.md)
@@ -152,7 +152,61 @@ don't matter for speed.
 4. **Re-measure:** `parallel-check.py`, `src/main.py`, `gc-stall.py`,
    `gc-tuning.py`, then `gc-soak.py` and the soft-reset loop (15 resets with a
    live allocating / qstr-interning / allocation-free worker, checking
-   `ticks_ms` to rule out a silent reboot).
+   `ticks_ms` to rule out a silent reboot). DONE 2026-11-15, on the
+   spin-lock build with the current `/lib/mpexec` deployed. Every "done
+   when" item is met.
+
+   - `src/main.py` (worst loop lag / job time, 2 runs): inline generator
+     8–10 ms / 807 ms, thread **2 ms** / 803 ms, inline blocking 776 ms /
+     796 ms. Thread lag was 10 ms on the FreeRTOS-lock build. Job times
+     hardly move, because `count_primes` allocates little.
+   - `gc-stall.py`:
+
+     | scenario | light heap (16 KB live) | heavy heap (160 KB live) |
+     |---|---|---|
+     | baseline, one core alone (core0 / core1) | 12 / 48 µs | 24 / 67 µs |
+     | both no-alloc, iterations each (vs alone) | 128.5k (131.9k) | 129.2k (131.7k) |
+     | one core allocates: its worst / other core's worst | 689 / 14 µs | 7010 / 55 µs |
+     | both allocate, iterations each (vs one alone) | 12.1k (20.1k) | 9.9k (26.7k) |
+     | core0 `gc.collect()` loop: other core's worst | 49 µs | 84 µs |
+     | heartbeat lateness, core1 idle / no-alloc / allocates | 8.7 / 5.0 / **5.5 ms** | 6.4 / 5.1 / **11.0 ms** |
+
+     The allocating-worker heartbeat is 5.5 / 11.0 ms (was 5.6 / 12.6). With
+     two allocating loops the shared heap and lock show: on the light heap
+     two loops do 24k iterations together against 20k for one. That is
+     collections, not lock overhead, since `parallel-check.py`'s less
+     garbage-heavy `alloc` gets 1.91×. The idle 8.7 ms is one late tick out
+     of 100 (asyncio's 10 ms tick rounding). The floor is ~5 ms.
+   - `gc-tuning.py` (2 runs; first time on a no-GIL build). The ">2 ms
+     stalls" column is meaningless on esp32, because of the asyncio floor.
+
+     | case | light: worst / work | heavy: worst / work |
+     |---|---|---|
+     | long, default threshold | 7.7 ms / 22.5k allocs | 11.3–18.1 ms / 27.8–29.2k |
+     | long, `threshold(65536)` | 5.6 ms / 24.0k | 17.2–18.0 ms / 20.8–21.7k |
+     | long, `threshold(16384)` | 5.5 ms / 26.7k | 17.4–17.5 ms / 7.9k |
+     | long, `threshold(4096)` | 5.2 ms / 21.2k | 16.4–17.6 ms / 1.9–2.1k |
+     | short, default | 7.4 ms / 1800 ms | 16.9–17.8 ms / 1.8 s |
+     | short, default + pre | 7.2 ms / 1800 ms | 14.3–14.7 ms / 2.0 s |
+     | short, `threshold(4096)` | 6.9 ms / 1800 ms | 37.2 ms / 5.9 s |
+
+     Compared with stock (`hardware-verification.md`), the light heap is
+     better everywhere (stock 9.5–284 ms). On the heavy heap the worst case
+     is 11–18 ms against stock's 9.5–10 ms for `long`. A heartbeat that
+     allocates while the worker collects (~6–7 ms at 160 KB live) waits for
+     the whole collection, and two can stack on top of the 5 ms floor. On
+     stock the GIL interleaves them instead. That comes from sharing one heap
+     across cores, not from the lock type. As on stock, `gc.threshold()`
+     doesn't help. A pre-handoff collect trims ~3 ms off the heavy `short`
+     case.
+   - `gc-soak.py` (180 s, one run in step 3 on this build): 0 errors, no
+     crash, heap stable, 7,998 + 8,036 checked rounds.
+   - Soft resets: 15 in a row, each with a live core-0 worker, cycling
+     allocating (`bytes(64)` + list), qstr-interning (`exec` of new names,
+     ~3.7k iterations/s) and allocation-free. All came back, and `ticks_ms`
+     kept rising (831588 → 838297), so there was no silent reboot. Heap
+     afterwards: 33.09 MB free.
+
 5. **Write up** the results in [esp32-pinned-core.md](esp32-pinned-core.md),
    then move on to the hours-long soak, which should run on the cheaper lock.
 
