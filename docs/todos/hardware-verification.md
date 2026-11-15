@@ -1,6 +1,6 @@
 # Verify the capability table on real boards
 
-**Status:** in progress: Pico 2 W done 2026-11-14, Pico (RP2040) done 2026-11-15, ESP32 not run (captured 2026-11-14)
+**Status:** in progress: Pico 2 W done 2026-11-14, Pico (RP2040) and ESP32-P4 (stock, no C6) done 2026-11-15, other ESP32s not run (captured 2026-11-14)
 **Area:** `src/lib/mpexec/caps.py`, `tests/ad-hoc/probe-caps.py`, `src/main.py`
 
 `caps.py` encodes what the port sources say. None of it has been run on
@@ -13,14 +13,14 @@ mpremote run src/main.py                  # loop lag per backend under a CPU job
 
 Paste the output below and correct `caps.py` wherever it disagrees.
 
-| | Pico 2 (RP2350) | Pico (RP2040) | ESP32-P4 + C6 | d1mini (ESP32) | single-core ESP32 (C3/C6) |
+| | Pico 2 (RP2350) | Pico (RP2040) | ESP32-P4 (Olimex DevKit, no C6) | d1mini (ESP32) | single-core ESP32 (C3/C6) |
 |---|---|---|---|---|---|
-| Firmware | 1.28.0 `RPI_PICO2_W` (2026-04-06) | 1.27.0 `RPI_PICO` (2025-12-09) | stock `ESP32_GENERIC_P4` C6 WiFi | | |
-| `sys.implementation._thread` | `"unsafe"` ✓ | `"unsafe"` ✓ | expect `"GIL"` | expect `"GIL"` | expect `"GIL"` |
-| `ThreadSafeFlag` present | yes | yes | | | |
-| `probe()` threading | parallel ✓ | parallel ✓ | expect timesliced, cores=2 | expect timesliced | expect timesliced |
+| Firmware | 1.28.0 `RPI_PICO2_W` (2026-04-06) | 1.27.0 `RPI_PICO` (2025-12-09) | 1.29.0 `ESP32_GENERIC_P4-PRE_REV3` (2026-08-24) | | |
+| `sys.implementation._thread` | `"unsafe"` ✓ | `"unsafe"` ✓ | `"GIL"` ✓ | expect `"GIL"` | expect `"GIL"` |
+| `ThreadSafeFlag` present | yes | yes | yes | | |
+| `probe()` threading | parallel ✓ | parallel ✓ | timesliced, cores=2 ✓ | expect timesliced | expect timesliced |
 | worker core (SIO CPUID) | 1 ✓ (loop on 0) | 1 ✓ (loop on 0) | n/a | n/a | n/a |
-| main.py worst lag: inline gen / thread / inline blocking | 18 / 1 / 1338 ms | 24 / 2 / 2789 ms | | | |
+| main.py worst lag: inline gen / thread / inline blocking | 18 / 1 / 1338 ms | 24 / 2 / 2789 ms | 8 / 11 / 944 ms | | |
 
 ## Pico 2 W run (2026-11-14)
 
@@ -195,16 +195,125 @@ case.
 - Both conclusions above hold more strongly on this board: allocation-free
   jobs and a small live heap are the only reliable levers.
 
+## ESP32-P4 run (Olimex ESP32-P4-DevKit, 2026-11-15)
+
+The board is an ESP32-P4NRW32 module (2× 400 MHz RISC-V, 32 MB PSRAM, 16 MB
+flash) with Ethernet and **no radio coprocessor**. Its boot log reports
+`chip revision: v1.3`. The P4 changed a lot at revision 3.0, so pre-rev3
+silicon (part numbers without the `X` suffix) needs MicroPython's `PRE_REV3`
+variants. With no C6, that is plain
+`ESP32_GENERIC_P4-PRE_REV3-20260824-v1.29.0.bin`, flashed at **0x2000**:
+
+```shell
+esptool --port /dev/ttyACM0 erase-flash
+esptool --port /dev/ttyACM0 --baud 460800 write-flash 0x2000 ESP32_GENERIC_P4-PRE_REV3-20260824-v1.29.0.bin
+```
+
+It shipped with Olimex's `camera_spi_lcd` ESP-IDF demo, which is why mpremote
+hung: there was no REPL to answer.
+
+```
+implementation : (name='micropython', version=(1, 29, 0, ''), _machine='Generic ESP32P4 with pre revision 3 chip with ESP32-P4', _mpy=143110, _build='ESP32_GENERIC_P4-PRE_REV3', _thread='GIL')
+platform       : esp32
+uname          : (sysname='esp32', nodename='esp32', release='1.29.0', version='v1.29.0 on 2026-08-24', machine='Generic ESP32P4 with pre revision 3 chip with ESP32-P4')
+_thread impl   : GIL
+_thread        : present, stack_size = 0
+ThreadSafeFlag : True
+mem_free       : 33088944
+mpexec caps    : Capabilities(platform='esp32', threads=True, gil=True, cores=2, threading='timesliced')
+backend        : thread
+loop core      : None
+worker core    : None
+```
+
+```
+inline  count_primes           result=2262   job=   977 ms  worst loop lag=    8 ms
+thread  count_primes           result=2262   job=   983 ms  worst loop lag=   11 ms
+inline  count_primes_blocking  result=None   job=   964 ms  worst loop lag=  944 ms
+```
+
+- **`caps.py` needs no changes.** The machine string has *two* `" with "`s
+  (`"Generic ESP32P4 with pre revision 3 chip with ESP32-P4"`). Splitting on
+  the last one, as `_esp32_cores()` does, gives `ESP32-P4` and 2 cores. A
+  split on the first one would not.
+- **A GIL-timesliced thread does keep the loop responsive.** A CPU-bound
+  thread job left 11 ms of worst lag against 944 ms run blocking on the loop.
+  FreeRTOS doesn't starve the loop, which backs `allow_timesliced=True` as
+  the default.
+- **That 11 ms is mostly asyncio, not the thread.** `time.sleep_ms(5)` is
+  accurate to 8 µs, but `await asyncio.sleep_ms(5)` takes up to 10.7 ms with
+  no threads at all, and 14.7 ms with a thread spinning. asyncio's poll wait
+  seems to round up to the 10 ms FreeRTOS tick. So on esp32, ~10 ms is the
+  floor for any loop-lag number, not a cost of mpexec.
+- Python heap is ~33 MB (PSRAM). The same job is ~1.4× faster than the
+  RP2350 and ~3× faster than the RP2040, on one core.
+
+### GC on the P4 (stock, GIL)
+
+Same scripts as the Picos. Here "core0"/"core1" are the script's labels for
+the main thread and the worker thread. On stock firmware **both run on CPU 1**
+and take turns under the GIL. These numbers are the baseline for a patched
+build, not a cross-core measurement.
+
+`gc-stall.py`:
+
+| scenario | light: core0 / core1 | heavy: core0 / core1 |
+|---|---|---|
+| baseline, one thread alone | 30 / 34 µs | 38 / 39 µs |
+| both threads, neither allocates | 209 / 209 µs (≈59.6k iters each vs 119k alone) | 524 / 559 µs |
+| core 1 allocates (auto GC) | 2167 / 791 µs | 8320 / 6915 µs |
+| both allocate | 2142 / 2019 µs | 10362 / 10258 µs |
+| core 0 `gc.collect()` back to back, core 1 no-alloc | 401 / **696473** µs | 6175 / **390610** µs |
+| core 0 `gc.collect()` back to back, core 1 allocates | 404 / 305283 µs | 6236 / 196662 µs |
+| asyncio heartbeat (5 ms) lateness, core 1 idle | 5001 µs | 6078 µs |
+| asyncio heartbeat, core 1 no-alloc | 9883 µs | 9974 µs |
+| asyncio heartbeat, core 1 allocates | 9739 µs | 11083 µs |
+
+`gc-tuning.py` (the ">2 ms stalls" column is meaningless here: the ~10 ms
+asyncio floor makes almost every tick count):
+
+| case | light heap: worst / work | heavy heap: worst / work |
+|---|---|---|
+| long, default threshold | 11.1 ms / 21962 allocs | 9.5 ms / 28128 allocs |
+| long, `threshold(65536)` | 9.5 ms / 22120 | 10.1 ms / 19972 |
+| long, `threshold(16384)` | 13.6 ms / 25649 | 21.0 ms / 6684 |
+| long, `threshold(4096)` | 284.5 ms / 21088 | 78.7 ms / 1931 |
+| short, default | 13.9 ms / 2230 ms total | 17.6 ms / 1919 ms |
+| short, default + pre | 12.8 ms / 2210 ms | 13.8 ms / 2359 ms |
+| short, `threshold(16384)` | 14.0 ms / 2000 ms | 18.5 ms / 3130 ms |
+| short, `threshold(4096)` | 14.0 ms / 2400 ms | 56.3 ms / 6200 ms |
+
+- **No parallelism on stock firmware**, as expected. Two non-allocating
+  threads each get half the iterations one gets alone.
+- **Collections are cheap despite the 33 MB heap.** A forced collect takes
+  ~0.4 ms with ~16 KB live and ~6 ms with ~160 KB live, against 1.9 / 20 ms
+  on the Pico 2. Marking live data dominates, and a mostly empty PSRAM heap
+  doesn't slow it down much. A large *live* PSRAM heap is still untested.
+- **A thread running mostly C can starve the other thread for hundreds of
+  ms.** A back-to-back `gc.collect()` loop runs very few bytecodes, so the GIL
+  is rarely handed over (every 32 VM jumps). The other thread waited up to
+  696 ms. The same applies to any job spending long stretches in one C call
+  (a big `bytes` op, a native crypto primitive without
+  `MP_THREAD_GIL_EXIT()`). A pure-Python job hands the GIL over often, which
+  is what `main.py` shows. The `threshold(4096)` 284 ms worst case is
+  probably the same effect.
+- **`gc.threshold()` and a pre-handoff collect don't help here either.**
+  Small thresholds made things much worse. Under the GIL a collection
+  already only runs while the other thread is paused, so there's nothing to
+  overlap.
+
 ## Questions the run should answer
 
-- Is `sys.implementation._thread` really there (MicroPython ≥ 1.21), and are
-  the values exactly `"GIL"` / `"unsafe"`? If not, `_gil()` falls back on
-  `sys.platform` — check that fallback is right too.
+- ~~Is `sys.implementation._thread` really there (MicroPython ≥ 1.21), and are
+  the values exactly `"GIL"` / `"unsafe"`?~~ Yes: `"unsafe"` on both Picos,
+  `"GIL"` on the P4. The `sys.platform` fallback hasn't been exercised.
 - Does the WIZnet 1.27 build of the Pico 2 firmware include `_thread`?
-- On esp32, does a CPU-bound thread job really leave the loop responsive (GIL
-  hand-over every few bytecodes), or does FreeRTOS scheduling starve it? This
-  is what justifies `allow_timesliced=True` as the default.
+- ~~On esp32, does a CPU-bound thread job really leave the loop responsive (GIL
+  hand-over every few bytecodes), or does FreeRTOS scheduling starve it?~~
+  Responsive for pure-Python jobs (11 ms worst lag on the P4, mostly asyncio's
+  10 ms tick floor). Jobs that sit in long C calls can starve it, see "GC on
+  the P4" above.
 - ~~On rp2, how much does a `gc.collect()` on one core stall the other?~~
-  Answered on the Pico 2 W, see "GC stall between cores" below.
+  Answered on the Pico 2 W, see "GC stall between cores" above.
 - Default thread stack size: is it enough for a recursive or deep job, and
   should `ThreadBackend` call `_thread.stack_size()` explicitly?

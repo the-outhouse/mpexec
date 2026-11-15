@@ -67,7 +67,10 @@ one Python worker on core 0, really in parallel.
 Some P4 boards have no radio of their own. An ESP32-C6 next to the P4 does
 WiFi and BLE, connected over SDIO through Espressif's `esp_hosted`.
 MicroPython ships `ESP32_GENERIC_P4` firmware with "C6 WiFi/BLE" variants for
-these (stable from v1.29). Why it's the better target:
+these (stable from v1.29). P4 silicon before revision 3.0 (part numbers
+without an `X` suffix) needs the `PRE_REV3` variants instead (`PRE_REV3`,
+`PRE_REV3_C6_WIFI`, `PRE_REV3_C5_WIFI`). The boot log's `chip revision:` line
+says which one a board has. Why it's the better target:
 
 - **Core 0 is much quieter.** The WiFi/BLE driver tasks that would preempt a
   core-0 worker on a d1mini run on the C6 instead. lwIP and the `esp_hosted`
@@ -95,7 +98,9 @@ What it doesn't change:
 `caps.py` detail: on esp32, `os.uname().machine` is `"<board> with <mcu>"`,
 and a P4 board name can mention the C6 coprocessor. `_esp32_cores()` reads
 only the MCU after the last " with ", so the C6 doesn't make the P4 look
-single-core. The exact P4 machine string hasn't been seen on hardware yet.
+single-core. On an Olimex ESP32-P4-DevKit (pre-rev3, no C6) it is
+`"Generic ESP32P4 with pre revision 3 chip with ESP32-P4"`, two `" with "`s,
+which the last-split handles.
 
 ## What it means for mpexec
 

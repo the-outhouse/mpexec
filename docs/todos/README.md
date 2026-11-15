@@ -9,8 +9,8 @@ become the record), or fold the useful background into `docs/notes/`.
 - [hardware-verification.md](hardware-verification.md) — run
   `tests/ad-hoc/probe-caps.py` and `src/main.py` on each board and confirm what
   `caps.py` assumes (the `sys.implementation._thread` values, core counts, the
-  worker really being on core 1). Pico 2 W and RP2040 done and match; ESP32
-  still to run.
+  worker really being on core 1). Pico 2 W, RP2040 and ESP32-P4 (stock)
+  done and match; other ESP32s still to run.
 - [rp2-core1-hazards.md](rp2-core1-hazards.md) — what is and isn't safe to do
   from a job on core 1 (shared heap/GC, flash writes, IRQs, WIZnet SPI), and how
   mpexec should guard or document it.

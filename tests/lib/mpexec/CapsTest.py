@@ -46,6 +46,11 @@ class Esp32CoresTest(unittest.TestCase):
         self.assertEqual(2, _esp32_cores(
             "Generic ESP32P4 module with WiFi module of external ESP32C6 with ESP32P4"))
 
+    def test_p4_pre_rev3_real_machine_string(self):
+        # Seen on an Olimex ESP32-P4-DevKit, 1.29 PRE_REV3 build: two " with "s.
+        self.assertEqual(2, _esp32_cores(
+            "Generic ESP32P4 with pre revision 3 chip with ESP32-P4"))
+
     def test_no_with_falls_back_to_whole_string(self):
         self.assertEqual(1, _esp32_cores("ESP32S2"))
         self.assertEqual(2, _esp32_cores("ESP32S3"))

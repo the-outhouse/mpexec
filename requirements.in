@@ -1,5 +1,6 @@
 click
 cryptography
+esptool
 mpremote
 mpy-cross
 pyyaml
