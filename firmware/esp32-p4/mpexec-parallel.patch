@@ -30,10 +30,18 @@ index 45d789f..db5a434 100644
  
  #define MICROPY_GC_SPLIT_HEAP               (1)
 diff --git a/ports/esp32/mpthreadport.c b/ports/esp32/mpthreadport.c
-index 67917e3..72aacb2 100644
+index 67917e3..4da433e 100644
 --- a/ports/esp32/mpthreadport.c
 +++ b/ports/esp32/mpthreadport.c
-@@ -41,6 +41,12 @@
+@@ -34,6 +34,7 @@
+ #include "mpthreadport.h"
+ 
+ #include "esp_task.h"
++#include "esp_cpu.h"
+ 
+ #if MICROPY_PY_THREAD
+ 
+@@ -41,6 +42,12 @@
  #define MP_THREAD_DEFAULT_STACK_SIZE                    (MP_THREAD_MIN_STACK_SIZE + MICROPY_STACK_CHECK_MARGIN)
  #define MP_THREAD_PRIORITY                              (ESP_TASK_PRIO_MIN + 1)
  
@@ -46,7 +54,7 @@ index 67917e3..72aacb2 100644
  typedef enum {
      MP_THREAD_RUN_STATE_NEW,
      MP_THREAD_RUN_STATE_RUNNING,
-@@ -154,7 +160,7 @@ mp_uint_t mp_thread_create_ex(void *(*entry)(void *), void *arg, size_t *stack_s
+@@ -154,7 +161,7 @@ mp_uint_t mp_thread_create_ex(void *(*entry)(void *), void *arg, size_t *stack_s
      mp_thread_mutex_lock(&thread_mutex, 1);
  
      // create thread
@@ -55,7 +63,7 @@ index 67917e3..72aacb2 100644
      if (result != pdPASS) {
          mp_thread_mutex_unlock(&thread_mutex);
          mp_raise_msg(&mp_type_OSError, MP_ERROR_TEXT("can't create thread"));
-@@ -213,6 +219,17 @@ void mp_thread_deinit(void) {
+@@ -213,6 +220,17 @@ void mp_thread_deinit(void) {
      assert(thread_entry0.id == xTaskGetCurrentTaskHandle());
      assert(thread_entry0.next == NULL);
  
@@ -73,7 +81,7 @@ index 67917e3..72aacb2 100644
      // Delete all tasks except the main one.
      mp_thread_mutex_lock(&thread_mutex, 1);
      for (mp_thread_t *th = thread; th != NULL; th = th->next) {
-@@ -221,10 +238,36 @@ void mp_thread_deinit(void) {
+@@ -221,10 +239,65 @@ void mp_thread_deinit(void) {
          }
      }
      thread = &thread_entry0;
@@ -95,32 +103,63 @@ index 67917e3..72aacb2 100644
  
 +#if MICROPY_PY_THREAD_RECURSIVE_MUTEX
 +
++// The GC lock. Without the GIL every heap operation takes it, so it must be
++// cheap: a FreeRTOS recursive mutex made single-thread allocation 2-3x slower.
++// This is a spinning lock like rp2's recursive_mutex_nowait_t: an owner word
++// set by CAS plus a count that only the owner touches. Uncontended, a take is
++// one CAS and a release is one store, with no critical section. A waiter
++// spins, yielding to equal-priority tasks on its core; all MicroPython
++// threads have the same priority, so there is no priority inversion. It is
++// never taken from a hard ISR. The lock must be in internal RAM: on Xtensa,
++// esp_cpu_compare_and_set() disables interrupts for PSRAM addresses.
++
 +void mp_thread_recursive_mutex_init(mp_thread_recursive_mutex_t *mutex) {
-+    mutex->handle = xSemaphoreCreateRecursiveMutexStatic(&mutex->buffer);
++    mutex->count = 0;
++    __atomic_store_n(&mutex->owner, 0, __ATOMIC_RELEASE);
 +}
 +
 +int mp_thread_recursive_mutex_lock(mp_thread_recursive_mutex_t *mutex, int wait) {
-+    return pdTRUE == xSemaphoreTakeRecursive(mutex->handle, wait ? portMAX_DELAY : 0);
++    uint32_t self = (uint32_t)xTaskGetCurrentTaskHandle();
++    // Only this task ever stores its own handle, so a plain read is enough.
++    if (mutex->owner == self) {
++        ++mutex->count;
++        return 1;
++    }
++    while (!esp_cpu_compare_and_set(&mutex->owner, 0, self)) {
++        if (!wait) {
++            return 0;
++        }
++        taskYIELD();
++    }
++    // IDF's CAS has no acquire ordering (and no compiler barrier), so fence
++    // before touching anything the lock protects.
++    __atomic_thread_fence(__ATOMIC_ACQUIRE);
++    mutex->count = 1;
++    return 1;
 +}
 +
 +void mp_thread_recursive_mutex_unlock(mp_thread_recursive_mutex_t *mutex) {
-+    xSemaphoreGiveRecursive(mutex->handle);
++    if (--mutex->count == 0) {
++        __atomic_store_n(&mutex->owner, 0, __ATOMIC_RELEASE);
++    }
 +}
 +
 +#endif // MICROPY_PY_THREAD_RECURSIVE_MUTEX
 +
  #endif // MICROPY_PY_THREAD
 diff --git a/ports/esp32/mpthreadport.h b/ports/esp32/mpthreadport.h
-index 54e35d6..7013ef4 100644
+index 54e35d6..93f91fa 100644
 --- a/ports/esp32/mpthreadport.h
 +++ b/ports/esp32/mpthreadport.h
-@@ -38,6 +38,11 @@ typedef struct _mp_thread_mutex_t {
+@@ -38,6 +38,13 @@ typedef struct _mp_thread_mutex_t {
      StaticSemaphore_t buffer;
  } mp_thread_mutex_t;
  
++// Spinning recursive lock (see mpthreadport.c), used for the GC lock when the
++// GIL is off.
 +typedef struct _mp_thread_recursive_mutex_t {
-+    SemaphoreHandle_t handle;
-+    StaticSemaphore_t buffer;
++    volatile uint32_t owner; // TaskHandle_t of the holder, 0 = free
++    uint32_t count; // only touched by the owner
 +} mp_thread_recursive_mutex_t;
 +
  void mp_thread_init(void *stack, uint32_t stack_len);

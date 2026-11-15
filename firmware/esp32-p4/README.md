@@ -23,9 +23,12 @@ All of it is opt-in. A build without the new variant behaves exactly as stock.
 - `mpconfigport.h`: `MICROPY_PY_THREAD_GIL` becomes overridable (`#ifndef`).
 - `mpthreadport.c`: new `MP_THREAD_COREID` (defaults to `MP_TASK_COREID`)
   sets the core that `_thread` tasks are pinned to.
-- `mpthreadport.[ch]`: a recursive mutex type and functions (FreeRTOS
-  recursive mutex). The core GC needs one once the GIL is off, and the
-  esp32 port didn't have it.
+- `mpthreadport.[ch]`: a recursive mutex type and functions. The core GC
+  needs one once the GIL is off, and the esp32 port didn't have it. It is a
+  spinning lock like rp2's: an owner word taken with
+  `esp_cpu_compare_and_set()` plus a count, yielding while it waits. A
+  FreeRTOS recursive mutex made every allocation ~8 µs slower
+  (`docs/todos/esp32-gc-lock.md`).
 - `mpthreadport.c` `mp_thread_deinit()`: on soft reset, take the qstr and GC
   locks, delete the worker tasks, wait 2 ticks, then **re-create** the locks
   instead of giving them back. A task running on the other core isn't deleted

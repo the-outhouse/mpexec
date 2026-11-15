@@ -135,7 +135,20 @@ don't matter for speed.
 
 3. **Implement the spin lock** in the patch (replacing the
    `xSemaphoreCreateRecursiveMutexStatic` version), rebuild with
-   `firmware/esp32-p4/build.sh` and flash.
+   `firmware/esp32-p4/build.sh` and flash. DONE 2026-11-15. It is the code above, using `esp_cpu_compare_and_set()`. Checked in the
+   IDF v5.5.2 source: on RISC-V that is a bare `lr.w`/`sc.w` loop with no
+   `.aq`/`.rl` and no `"memory"` clobber. The acquire fence after taking the
+   lock and the release store on unlock are therefore both required, as
+   hardware fences and as compiler barriers. `mp_state_ctx` (and so the
+   lock) is at `0x4ff1cda8`, in internal L2MEM, and
+   `CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY` is off. The P4 builds with
+   `rv32imafc`, so it has the atomic extension.
+   `xTaskGetCurrentTaskHandle()` masks interrupts for two instructions on SMP,
+   which is cheap. First numbers (step 4 does the full set): `alloc-cost.py`
+   `noalloc` 534, `alloc` 762, `bignum` 1001, `lists` 502 ms.
+   `parallel-check.py` `alloc` is 774 ms alone, and two at once is **1.91×**
+   (was 1.06×). One `gc-soak.py` pass (180 s): 0 errors, no crash, heap
+   stable, 7,998 + 8,036 rounds.
 4. **Re-measure:** `parallel-check.py`, `src/main.py`, `gc-stall.py`,
    `gc-tuning.py`, then `gc-soak.py` and the soft-reset loop (15 resets with a
    live allocating / qstr-interning / allocation-free worker, checking
