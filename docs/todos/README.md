@@ -25,6 +25,10 @@ become the record), or fold the useful background into `docs/notes/`.
   an Olimex ESP32-P4-DevKit: 1.99× on allocation-free jobs, 1.91× on
   allocating ones. **Next:** the hours-long soak. The `caps.py` marker is
   still to do.
+- [esp32-long-soak.md](esp32-long-soak.md) — **next**: the go/no-go soak for
+  the no-GIL P4 build. Mixed jobs run through the real `Executor` for 8 h or
+  more, with host-driven Ethernet echo traffic, worker restarts and crash/hang
+  watchdogs. A 1 h run on stock firmware comes first, as a control.
 - [esp32-gc-lock.md](esp32-gc-lock.md) — DONE 2026-11-15: the no-GIL
   firmware's GC lock is now a spinning CAS lock like rp2's, replacing a
   FreeRTOS recursive mutex. Allocation dropped from 2–3× stock to ~1.1×.

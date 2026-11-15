@@ -185,6 +185,7 @@ What it shows:
 Still to do:
 
 - **Next:** the real soak on the spin-lock build. Run it for hours, with
-  Ethernet traffic (this board has no C6), before calling it go.
+  Ethernet traffic (this board has no C6), before calling it go. The plan is in
+  [esp32-long-soak.md](esp32-long-soak.md).
 - The `caps.py` marker. The `mpexec parallel` board name is a candidate. Today
   a GIL-off build that didn't repin would also read as `parallel`.
