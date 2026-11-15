@@ -110,12 +110,29 @@ don't matter for speed.
    the GIL, the allocation-free loop is 12% faster than stock but the
    allocating one is 2× slower, so each `bytes(8)` costs about 7.6 µs more
    than on stock.
-2. **Check that the lock is the whole cost.** Build a throwaway variant whose
-   recursive-mutex functions do nothing (safe only single-threaded) and run
-   the single-thread halves of `parallel-check.py`. If allocation then matches
-   stock, the lock explains all of the 3× slowdown. If not, find what else
-   the no-GIL build adds before changing the lock (e.g. `mp_thread_get_state()`
-   through FreeRTOS TLS).
+2. **Check that the lock is the whole cost.** DONE 2026-11-15: it is.
+   A throwaway `PRE_REV3_MPEXEC_NOLOCK` variant (made in the build
+   checkout only, not in the patch) compiled the three recursive-mutex
+   functions to no-ops. `tests/ad-hoc/alloc-cost.py`, single-threaded,
+   median of 3 runs (spread ≤ 3 ms):
+
+   | loop | stock (GIL) | no GIL, no-op lock | no GIL, FreeRTOS lock |
+   |---|---|---|---|
+   | `noalloc` ×300k | 608 ms | 532 ms | 534 ms |
+   | `alloc` (`bytes(8)`) ×100k | 701 ms | 681 ms | 1505 ms |
+   | `bignum` ×100k | 868 ms | 841 ms | 2497 ms |
+   | `lists` ×100k | 436 ms | 422 ms | 1264 ms |
+
+   With the lock as a no-op, the no-GIL build is 2–4% faster than stock on
+   allocating loops and 12% faster on allocation-free ones, so nothing else
+   in it adds cost. The FreeRTOS mutex adds ~8.3 µs per iteration to both
+   `alloc` and `lists`, and ~16.6 µs to `bignum`. That is about 2.1–2.9×
+   stock. Target for step 4: close to the no-op column.
+
+   `alloc-cost.py` runs a `gc.collect()` before each loop, so its stock
+   `alloc` (701 ms) is lower than `parallel-check.py`'s (770 ms). Compare
+   builds with the same script.
+
 3. **Implement the spin lock** in the patch (replacing the
    `xSemaphoreCreateRecursiveMutexStatic` version), rebuild with
    `firmware/esp32-p4/build.sh` and flash.
@@ -128,7 +145,8 @@ don't matter for speed.
 
 ## Done when
 
-- Single-thread allocation on the patched build is within ~20% of stock.
+- Single-thread allocation on the patched build is within ~20% of stock
+  (`alloc-cost.py`: `alloc` ≤ ~840 ms, `bignum` ≤ ~1040 ms).
 - Two allocating threads beat 1.06×. They still share one lock, so expect
   well under 2×. The gain is the non-allocating part of each job.
 - Soak and soft-reset results are unchanged (0 errors, no panics).
