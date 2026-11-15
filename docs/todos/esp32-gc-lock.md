@@ -16,9 +16,10 @@ on the Olimex P4 that is expensive:
 | measurement | stock (GIL) | patched |
 |---|---|---|
 | bignum-accumulating loop, one thread | 1091 ms | 3147 ms (~3× slower) |
-| `bytes(8)` loop ×100k, one thread | not measured | 1528 ms |
-| same, two threads at once | | 1.06× speed-up |
-| allocation-free loop, two threads | ~1.0× | 1.99× |
+| `bytes(8)` loop ×100k, one thread | 770 ms | 1528 ms (~2× slower) |
+| same, two threads at once | 0.99× | 1.06× speed-up |
+| allocation-free loop ×300k, one thread | 607 ms | 535 ms |
+| same, two threads at once | 1.00× | 1.99× |
 
 Allocation-free jobs scale perfectly. Allocating ones gain nothing, and even
 single-threaded code that allocates is much slower than on stock firmware.
@@ -100,10 +101,15 @@ don't matter for speed.
 
 ## Steps
 
-1. **Baseline on stock.** Flash stock
-   `ESP32_GENERIC_P4-PRE_REV3-20260824-v1.29.0.bin` and run
-   `tests/ad-hoc/parallel-check.py` to get the missing stock `alloc` time.
-   That's the target for single-thread allocation cost.
+1. **Baseline on stock.** DONE 2026-11-15. Flashed stock
+   `firmware/esp32-p4/stock/ESP32_GENERIC_P4-PRE_REV3-20260824-v1.29.0.bin`
+   and ran `tests/ad-hoc/parallel-check.py` three times (spread ≤ 3 ms):
+   `alloc` 770 ms alone, `noalloc` 607 ms alone, both ~1.0× with two
+   threads. The target for single-thread allocation is therefore ~770 ms
+   (≤ ~925 ms for "within 20%"). The patched build is at 1528 ms. Without
+   the GIL, the allocation-free loop is 12% faster than stock but the
+   allocating one is 2× slower, so each `bytes(8)` costs about 7.6 µs more
+   than on stock.
 2. **Check that the lock is the whole cost.** Build a throwaway variant whose
    recursive-mutex functions do nothing (safe only single-threaded) and run
    the single-thread halves of `parallel-check.py`. If allocation then matches

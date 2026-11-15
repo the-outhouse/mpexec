@@ -111,7 +111,9 @@ thread):
 | job | stock (GIL) | patched |
 |---|---|---|
 | allocation-free, speed-up | ~1.0× (timesliced) | **1.99×** (535 → 537 ms for twice the work) |
-| allocating (`bytes(8)` per iteration), speed-up | | 1.06× |
+| allocation-free, one thread | 607 ms | 535 ms |
+| allocating (`bytes(8)` per iteration), speed-up | 0.99× | 1.06× |
+| allocating, one thread | 770 ms | 1528 ms |
 
 `src/main.py` (worst loop lag / job time):
 

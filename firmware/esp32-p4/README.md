@@ -13,7 +13,8 @@ esptool --port /dev/ttyACM0 --baud 460800 write-flash 0x2000 firmware/esp32-p4/b
 
 Flashing at 0x2000 without an erase keeps the filesystem, including a
 deployed `/lib/mpexec`. To go back to stock, flash
-`ESP32_GENERIC_P4-PRE_REV3-20260824-v1.29.0.bin` the same way.
+`stock/ESP32_GENERIC_P4-PRE_REV3-20260824-v1.29.0.bin` (from
+micropython.org, sha256 `59812e68…876d6cc5`) the same way.
 
 ## What the patch changes (`mpexec-parallel.patch`)
 
