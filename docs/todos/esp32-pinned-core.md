@@ -1,8 +1,9 @@
 # Custom esp32 firmware: Python on both cores
 
 **Status:** in progress: patched P4 firmware built and running on an Olimex
-ESP32-P4-DevKit (no C6) 2026-11-15, with Python parallel on both cores. The
-hours-long soak and the `caps.py` marker are still to do (captured 2026-11-14;
+ESP32-P4-DevKit (no C6) 2026-11-15, with Python parallel on both cores and a
+cheap GC lock (allocating jobs scale 1.91×). The hours-long soak and the
+`caps.py` marker are still to do (captured 2026-11-14;
 port facts checked against MicroPython master the same day). Target board:
 ESP32-P4 + C6 (decided 2026-11-15); d1mini is a curiosity.
 **Firmware:** [../../firmware/esp32-p4/](../../firmware/esp32-p4/README.md)
@@ -97,59 +98,82 @@ build that *didn't* repin the thread. The firmware needs a marker (a frozen
 Patched v1.29.0 `ESP32_GENERIC_P4` variant `PRE_REV3_MPEXEC`, built with
 `firmware/esp32-p4/build.sh`. The patch needed a third change beyond the two
 above: the esp32 port had no recursive mutex, and the core GC needs one once
-the GIL is off. A fourth change fixed a soft reset with a live worker
-(details in the firmware README).
+the GIL is off. The first build used a FreeRTOS recursive mutex, which made
+every allocation ~8 µs slower. The current build uses a spinning CAS lock like
+rp2's ([esp32-gc-lock.md](esp32-gc-lock.md)). A fourth change fixed a soft
+reset with a live worker. Details are in the firmware README.
 
 `probe()` reports `Capabilities(platform='esp32', threads=True, gil=False,
 cores=2, threading='parallel')`, with `_thread='unsafe'` and the machine
 string `"Generic ESP32P4 with pre revision 3 chip, mpexec parallel with
 ESP32-P4"`.
 
-`tests/ad-hoc/parallel-check.py`: one job alone vs two at once (one per
-thread):
+Speed (`tests/ad-hoc/alloc-cost.py` single-threaded, `parallel-check.py` for
+two threads). The FreeRTOS-lock column is the first build, kept for
+comparison:
 
-| job | stock (GIL) | patched |
-|---|---|---|
-| allocation-free, speed-up | ~1.0× (timesliced) | **1.99×** (535 → 537 ms for twice the work) |
-| allocation-free, one thread | 607 ms | 535 ms |
-| allocating (`bytes(8)` per iteration), speed-up | 0.99× | 1.06× |
-| allocating, one thread | 770 ms | 1528 ms |
+| job | stock (GIL) | FreeRTOS GC lock | **spin GC lock** |
+|---|---|---|---|
+| allocation-free ×300k, one thread | 608 ms | 534 ms | **534 ms** |
+| allocation-free, two threads at once | 1.00× | 1.99× | **1.99×** |
+| `bytes(8)` ×100k, one thread | 701 ms | 1505 ms | **762 ms** |
+| `bytes(8)`, two threads at once | 0.99× | 1.06× | **1.91×** |
+| bignum ×100k, one thread | 868 ms | 2497 ms | **1001 ms** |
+| small lists ×100k, one thread | 436 ms | 1264 ms | **502 ms** |
 
 `src/main.py` (worst loop lag / job time):
 
-| | stock | patched |
-|---|---|---|
-| inline generator | 8 ms / 977 ms | 10 ms / 810 ms |
-| thread | 11 ms / 983 ms | 10 ms / 793 ms |
-| inline blocking | 944 ms | 776 ms |
+| | stock | FreeRTOS GC lock | spin GC lock |
+|---|---|---|---|
+| inline generator | 8 ms / 977 ms | 10 ms / 810 ms | 8–10 ms / 807 ms |
+| thread | 11 ms / 983 ms | 10 ms / 793 ms | **2 ms** / 803 ms |
+| inline blocking | 944 ms | 776 ms | 776 ms |
 
-The ~10 ms lag is asyncio's floor on esp32 (its poll wait rounds to the
-10 ms tick), not the worker.
+esp32's asyncio adds ~5–10 ms of lag on its own (its poll wait rounds to the
+10 ms tick), so the inline rows show that floor, not the job.
 
-`tests/ad-hoc/gc-stall.py` now measures two real cores, and behaves like
-rp2. Two non-allocating threads get 129.5k iterations each (132k alone). A
-`gc.collect()` loop on one core leaves a non-allocating loop on the other at
-56 µs worst. The asyncio heartbeat is ~5 ms late with the worker idle (the
-floor). With the worker allocating it is 5.6 ms late with ~16 KB live, and
-12.6 ms with ~160 KB live. On stock firmware the same back-to-back collect
-loop starved the other thread for up to 696 ms.
+`tests/ad-hoc/gc-stall.py` measures two real cores, and behaves like rp2
+(spin-lock build). Two non-allocating threads get ~129k iterations each
+(~132k alone). A `gc.collect()` loop on one core leaves a non-allocating loop
+on the other at 49 µs worst (84 µs with ~160 KB live). On stock firmware, the
+same loop starved the other thread for up to 696 ms. The asyncio heartbeat
+runs ~5 ms late with the worker idle (the floor). With the worker allocating
+it is 5.5 ms late with ~16 KB live and 11.0 ms with ~160 KB live (5.6 /
+12.6 ms with the FreeRTOS lock).
 
-`tests/ad-hoc/gc-soak.py`: 180 s of both cores building and checking dicts
-of lists, bytes and strs (~8,300 checked rounds, millions of allocations) on
-a ~160 KB live heap. 0 errors, no crash, heap stable. 15 soft resets with a
-worker live (allocating, interning qstrs, allocation-free) all came back
-cleanly, without a reboot.
+`tests/ad-hoc/gc-tuning.py` (spin-lock build, first no-GIL run). With a light
+heap the worst heartbeat lateness is 5–8 ms in every case, against stock's
+9.5–284 ms. With ~160 KB live it is 11–18 ms, against stock's 9.5–10 ms for a
+long allocating job. A heartbeat that allocates while the worker is collecting
+(~6–7 ms at that heap size) waits out the whole collection. On stock the GIL
+interleaves the two instead. That is the cost of one heap shared across
+cores, not of the lock. `gc.threshold()` doesn't help. A `gc.collect()` before
+handing a job over trims ~3 ms. The full tables are in
+[esp32-gc-lock.md](esp32-gc-lock.md).
+
+`tests/ad-hoc/gc-soak.py`: 180 s of both cores building and checking dicts of
+lists, bytes and strs, on a ~160 KB live heap. 0 errors, no crash, heap
+stable, on both builds. The spin-lock build did 7,998 + 8,036 checked rounds.
+On both builds, 15 soft resets with a live worker (allocating, interning
+qstrs, allocation-free) all came back cleanly, without a reboot (`ticks_ms`
+kept rising).
 
 What it shows:
 
-- **Allocation-free Python really does run on both cores**, at full speed.
-  Single-thread code is also ~20% faster without the GIL hand-over.
-- **Allocation is serialised and expensive.** Every allocation takes the GC
-  mutex, and FreeRTOS's recursive mutex costs far more than rp2's
-  spinlock-based one. A bignum-heavy loop ran ~3× slower *single-threaded*
-  than on stock (3147 vs 1091 ms), and two allocating threads gained
-  nothing. A spinning recursive lock like rp2's
-  ([esp32-gc-lock.md](esp32-gc-lock.md)) is the next firmware change.
+- **Python really does run on both cores**, at full speed when it doesn't
+  allocate. Single-thread code is ~12% faster than stock without the GIL
+  hand-over.
+- **Allocating jobs scale too, now that the GC lock is cheap.** With the
+  FreeRTOS mutex, allocating code ran 2–3× slower than stock even
+  single-threaded, and two allocating threads gained nothing (1.06×). With the
+  spin lock, single-thread allocation costs ~9–15% more than stock and two
+  allocating threads get 1.91×. A no-op lock (unsafe, measured only to find
+  the floor) is 2–4% faster than stock, so the remaining gap is the lock
+  itself: one CAS, one store and a task-handle read per `GC_ENTER()`.
+- **A collection on one core stalls only the code that allocates.** The
+  other core keeps running until it next needs the heap. On a heavy heap that
+  can cost the loop one full collection, which is up to ~18 ms of heartbeat
+  lateness at 160 KB live.
 - **Shared dicts are unsafe across cores, as on rp2.** The first soak script
   ran in `__main__`. The worker failed at once with `NameError: name 'churn'
   isn't defined`: the main thread was adding new globals (resizing the
@@ -160,11 +184,7 @@ What it shows:
 
 Still to do:
 
-- The real soak: hours, with Ethernet traffic (this board has no C6), before
-  calling it go.
+- **Next:** the real soak on the spin-lock build. Run it for hours, with
+  Ethernet traffic (this board has no C6), before calling it go.
 - The `caps.py` marker. The `mpexec parallel` board name is a candidate. Today
   a GIL-off build that didn't repin would also read as `parallel`.
-- **Next:** the cheaper GC lock, then re-measure allocating jobs. Plan in
-  [esp32-gc-lock.md](esp32-gc-lock.md). Run the long soak on that build.
-- Re-run `gc-tuning.py` on the patched build.
-

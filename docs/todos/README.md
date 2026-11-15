@@ -22,11 +22,12 @@ become the record), or fold the useful background into `docs/notes/`.
   out when core 1's queue backs up.
 - [esp32-pinned-core.md](esp32-pinned-core.md) — custom esp32 firmware (worker
   pinned to the other core, GIL off) so Python runs on both cores. Running on
-  an Olimex ESP32-P4-DevKit (1.99× on allocation-free jobs); long soak, the
-  `caps.py` marker and a cheaper GC mutex still to do.
-- [esp32-gc-lock.md](esp32-gc-lock.md) — **next**: replace the no-GIL
-  firmware's FreeRTOS recursive mutex (every allocation takes it; ~3× slower
-  allocation) with a spinning CAS lock like rp2's, then re-measure.
+  an Olimex ESP32-P4-DevKit: 1.99× on allocation-free jobs, 1.91× on
+  allocating ones. **Next:** the hours-long soak. The `caps.py` marker is
+  still to do.
+- [esp32-gc-lock.md](esp32-gc-lock.md) — DONE 2026-11-15: the no-GIL
+  firmware's GC lock is now a spinning CAS lock like rp2's, replacing a
+  FreeRTOS recursive mutex. Allocation dropped from 2–3× stock to ~1.1×.
 - [tooling.md](tooling.md) — when to borrow the Outhouse Framework's deploy
   and freeze tools (`--mpy`, stale-file pruning, frozen firmware) instead of
   the minimal `deploy.py`.
