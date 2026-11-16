@@ -28,7 +28,10 @@ become the record), or fold the useful background into `docs/notes/`.
 - [esp32-long-soak.md](esp32-long-soak.md) — **next**: the go/no-go soak for
   the no-GIL P4 build. Mixed jobs run through the real `Executor` for 8 h or
   more, with host-driven Ethernet echo traffic, worker restarts and crash/hang
-  watchdogs. A 1 h run on stock firmware comes first, as a control.
+  watchdogs. Ethernet and the harness are done. The first shakedown hit one
+  rare worker-core panic: a dict key freed mid-rehash, suspected to be the
+  collector missing the other core's registers. Next is the 1 h stock control
+  run, then a fast repro.
 - [esp32-gc-lock.md](esp32-gc-lock.md) — DONE 2026-11-15: the no-GIL
   firmware's GC lock is now a spinning CAS lock like rp2's, replacing a
   FreeRTOS recursive mutex. Allocation dropped from 2–3× stock to ~1.1×.

@@ -16,3 +16,6 @@ venv/
 
 # Firmware build cache
 firmware/*/build/
+
+# Soak run logs (tests/ad-hoc/long-soak-host.py)
+tests/ad-hoc/soak-logs/

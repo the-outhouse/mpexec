@@ -1,6 +1,9 @@
 # mpexec
+## A Micropython Executor for The Outhouse Framework
 
-Run work off the MicroPython asyncio loop, on the best lane the board has.
+Mpexec will run work off the MicroPython asyncio loop, on the best lane the board has. Our objective is to hand off long-running
+processes e.g. cryptographic handshake that would otherwise block other tasks running concurrently. We noticed that the
+latest microcontrollers have additional cores but can we tap that resource in MicroPython?  
 
 asyncio is one loop on one core: any synchronous burst (crypto, parsing,
 rendering) freezes every other task. mpexec probes what the firmware can really

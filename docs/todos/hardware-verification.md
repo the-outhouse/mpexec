@@ -302,6 +302,29 @@ asyncio floor makes almost every tick count):
   already only runs while the other thread is paused, so there's nothing to
   overlap.
 
+### Ethernet on the P4 (2026-11-16)
+
+`network.LAN` has no board defaults on `ESP32_GENERIC_P4`. From the Rev D1
+schematic (`HARDWARE/ESP32-P4-DevKit-Rev.D1/ESP32-P4-DevKit_Rev_D1.pdf` in
+Olimex's `ESP32-P4-DevKit` repo), the PHY is an **IP101GRR** with its own
+25 MHz crystal. The PHY drives the 50 MHz RMII clock *into* the P4 on GPIO50.
+MDC is GPIO31, MDIO GPIO52, and `PHY_RSTN` GPIO51. The RMII data pins
+(TXD0/TXD1/TX_EN = 34/35/49, RXD0/RXD1/CRS_DV = 29/30/28) are the IDF's P4
+defaults, so they need no arguments. Olimex's `iperf` demo `sdkconfig` agrees
+(IP101, PHY address 1).
+
+```python
+import network, machine
+lan = network.LAN(mdc=machine.Pin(31), mdio=machine.Pin(52), power=machine.Pin(51),
+                  phy_type=network.PHY_IP101, phy_addr=1,
+                  ref_clk=machine.Pin(50), ref_clk_mode=machine.Pin.IN)
+lan.active(True)   # DHCP; isconnected() after ~2 s
+```
+
+Run on the patched `mpexec parallel` build, since the LAN driver is the same in
+both builds. It got a DHCP lease in 2 s, and a host ping gave 0% loss and
+1.6 ms average RTT.
+
 ## Questions the run should answer
 
 - ~~Is `sys.implementation._thread` really there (MicroPython ≥ 1.21), and are

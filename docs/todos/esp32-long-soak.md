@@ -1,7 +1,9 @@
 # Long soak of the no-GIL ESP32-P4 firmware
 
 **Status:** planned 2026-11-15. This is the go/no-go for the `mpexec parallel`
-build. Nothing is built yet.
+build. Run 0 (Ethernet) and the harness done 2026-11-16. A first shakedown on
+the patched build crashed once ([below](#first-crash-2026-11-16)). Next: run 1
+(stock control), then chase the crash.
 **Board:** Olimex ESP32-P4-DevKit (pre-rev3, Ethernet, no C6), spin-GC-lock build
 **Relates to:** [esp32-pinned-core.md](esp32-pinned-core.md) (step 3 of its
 suggested order), [esp32-gc-lock.md](esp32-gc-lock.md),
@@ -89,14 +91,81 @@ too (as `timesliced`), as a control.
 - **Logs:** in `tests/ad-hoc/soak-logs/` (add it to `.gitignore`). The
   summary goes into the docs.
 
+### As built (2026-11-16)
+
+```shell
+python tests/ad-hoc/long-soak-host.py --hours 1 --expect timesliced --label stock
+python tests/ad-hoc/long-soak-host.py --hours 8 --expect parallel --label nogil --decode
+python tests/ad-hoc/long-soak-host.py --local --minutes 2   # harness self-test on CPython
+```
+
+- The board script `import`s mpexec from `/lib`, so run `./deploy.py` first.
+  The host copies `long-soak.py` to `:long_soak.py`, soft-resets, interrupts
+  `main.py` and runs `import long_soak`. After a CRASH or HANG it does the same
+  again, so one run can count several crashes. Echo failures in the first 15 s
+  after a start (ARP after a reboot) are not NET events.
+- `IN_FLIGHT = 2` jobs are kept outstanding. The heartbeat reports a 1 ms
+  lateness histogram each minute, and the host merges it into a p99 per hour.
+  The `qstr` job cycles through 40 000 names, so the qstr pool stops growing
+  early in hour 1.
+- `--gap-ms 0` (the default) runs the echo clients flat out. Flat-out echo
+  saturates the loop: in a 20 min run on the patched build, heartbeat p99 was
+  50 ms (worst 803 ms) at 242 KB/s, and only ~12 jobs/s got submitted. Run 1
+  shows whether stock does the same. If it does, the heartbeat go criteria
+  need either a `--gap-ms` that leaves the loop some headroom or new limits.
+- A CRASH's context in `events.log` is only the last 60 lines and misses the
+  top of the register dump. Take MEPC/RA from `serial.log`. `--decode` runs
+  addr2line on every code address in the events.
+
+### First crash (2026-11-16)
+
+In a 3.5 min shakedown on the patched build, the soak panicked 5 s after its
+first start:
+
+```
+Guru Meditation Error: Core 0 panic'ed (Load access fault)   MTVAL 0x0000000c
+mp_obj_equal_not_equal  py/obj.c:268
+mp_map_lookup           py/map.c:278
+mp_obj_dict_store / dict_subscr  py/objdict.c:664 / 237
+mp_execute_bytecode ... fun_bc_call ... thread_entry  py/modthread.c:183
+```
+
+The worker (core 0) was in `churn`'s `d["k..."] = [...]`, on a dict local to
+the job. The fault read offset 12 of a NULL type pointer, meaning a dict key
+whose memory had already been freed and re-zeroed. The relaunched soak ran
+3 min, then a separate 20 min run ran clean (13 800 jobs, one worker restart),
+so it is rare: one crash in ~23 min of patched runtime.
+
+Suspected cause: **the collector can't see the other core's live
+references.** `mp_thread_gc_others()` scans the other thread's stack memory,
+but not its CPU registers, and it does so while that thread is still running
+and writing to its stack. Under the GIL that is safe, because a waiting thread
+has spilled its registers. Without the GIL, `mp_map_rehash()` is a concrete
+window: it installs `new_table`, then copies entries out of `old_table`, which
+is now referenced only by a local. That loop doesn't allocate, so it never
+waits on the GC lock. A collection on core 1 at that moment frees the keys not
+yet moved. rp2's `mp_thread_gc_others()` has the same gap in principle: it
+marks core 1's stack block, not its registers.
+
+A likely fix is stop-the-world: park the other core for the whole collection
+(on esp32, e.g. `esp_ipc_isr_stall_other_cpu()`, whose interrupt saves the
+parked task's registers onto its own stack before `gc_others` scans it). Watch
+for deadlocks on locks the parked core might hold (`thread_mutex`, the qstr
+lock). Before any fix:
+
+- Reproduce in minutes: `churn` alone, small dicts that rehash often, and
+  frequent collections (a small `gc.threshold()`, or a loop-side
+  `gc.collect()` every few ms).
+- Confirm the mechanism, for example by running the same repro with the
+  worker's dict pre-sized so it never rehashes.
+- Check whether the same repro breaks rp2 (`docs/todos/rp2-core1-hazards.md`).
+
 ## Runs
 
-0. **Bring up Ethernet** on stock firmware. `network.LAN` exists but has no
-   board defaults: it needs the PHY type and address, MDC/MDIO, and the
-   P4's RMII pins, which come from Olimex's ESP32-P4-DevKit schematic. Get
-   DHCP and a ping from the host, then record the incantation in
-   [hardware-verification.md](hardware-verification.md#esp32-p4-run-olimex-esp32-p4-devkit-2026-11-15).
-   Needs: a cable to a network the host can reach.
+0. **Bring up Ethernet.** DONE 2026-11-16: an IP101 PHY on MDC 31 / MDIO 52 /
+   reset 51, address 1, with the 50 MHz clock coming from the PHY into GPIO50.
+   DHCP worked and the host can ping the board. See
+   [hardware-verification.md](hardware-verification.md#ethernet-on-the-p4-2026-11-16).
 1. **Control: stock firmware, 1 h.** The harness must report 0 errors. Any
    error here is a harness bug. The run also gives the stock echo throughput
    and heartbeat numbers.
