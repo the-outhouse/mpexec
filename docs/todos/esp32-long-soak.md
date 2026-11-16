@@ -4,8 +4,10 @@
 build. Run 0 (Ethernet) and the harness done 2026-11-16. A first shakedown on
 the patched build crashed, and it now reproduces in about a minute with
 `gc-race.py`. The collector scans the worker core while it runs
-([below](#first-crash-2026-11-16)). Next: a stop-the-world GC in the patch. The Pico 2
-didn't reproduce it in 10 min. The soak runs are blocked until the fix.
+([below](#first-crash-2026-11-16)). Fix 1 parks the other core in an ISR during
+marking. It cures the repro but trips the interrupt watchdog once marking
+passes ~300 ms. Next: cooperative safepoints. The Pico 2 ran 10 min clean (an
+overnight run is going). The soak runs are blocked until the fix.
 **Board:** Olimex ESP32-P4-DevKit (pre-rev3, Ethernet, no C6), spin-GC-lock build
 **Relates to:** [esp32-pinned-core.md](esp32-pinned-core.md) (step 3 of its
 suggested order), [esp32-gc-lock.md](esp32-gc-lock.md),
@@ -169,16 +171,69 @@ The rehash is just the first window the soak found. Any C code holding a heap
 pointer in a register or a short-lived stack slot while the other core
 collects is exposed. So spilling registers in the GC-lock wait path is not
 enough, and the other core has to be stopped for the collection
-(stop-the-world). On esp32, `esp_ipc_isr_stall_other_cpu()` around
-`gc_collect()` should work: the stall interrupt saves the parked task's
-registers onto its task stack, which `gc_others` then scans. Points to watch:
+(stop-the-world).
 
-- Take `thread_mutex` before stalling. `mp_thread_gc_others()` needs it, and a
-  core parked while holding it would deadlock.
-- The stall lasts as long as the collection (~6 ms on a heavy heap). Anything
-  else on that core, including lwIP/EMAC if they land there, waits that long.
-- It's needed in both directions, because the worker's allocations trigger
-  collections on core 0 as well.
+### Fix 1: park the other core in an IPC ISR (2026-11-16)
+
+This is in `mpexec-parallel.patch` now. Two new hooks in `py/gc.c` are empty
+by default: `MICROPY_GC_HOOK_COLLECT_START()` runs right after the GC lock is
+taken, before any root is marked, and `MICROPY_GC_HOOK_MARK_DONE()` runs after
+marking, before finalisers and the sweep. If another Python thread is running,
+the esp32 port uses them to:
+
+1. take `thread_mutex` (GC lock first, then `thread_mutex`, the order
+   `mp_thread_deinit()` already uses),
+2. mask this core's interrupts,
+3. `esp_ipc_isr_call()` a park routine onto the other core. It stores
+   `s0`–`s11` where `mp_thread_gc_others()` scans them, then spins until it
+   is released.
+
+`esp_ipc_isr_stall_other_cpu()` alone would not have been enough. The RISC-V
+IPC handler pushes only `a0`–`a7`, `t0`–`t6` and `ra` onto the interrupted
+stack, and the rehash's `old_table` sits in a callee-saved `s` register. The
+collector keeps its own interrupts masked because the IPC ISR (level 4/5)
+preempts critical sections, so the parked core may hold the kernel spinlock.
+IDF's stall uses the same rule.
+
+Results on the P4:
+- `gc-race.py churn` ran 3 × 120 s clean: 2,528 checked iterations. The old
+  build crashed in 2 of 3 runs, so a clean result like this had a ~1.5%
+  chance under the old behaviour. Throughput is unchanged (~843 iterations a
+  run, against 834).
+- The park adds ~40 µs to a light-heap `gc.collect()` (62 → 100 µs median).
+
+**But it doesn't scale to the P4's heap.** Marking ~2 MB of small live objects
+(`[[i, str(i), bytes(8)] for i in range(40000)]`) takes 238 ms. With 60 000
+of them it takes 363 ms, and with the worker running, that **hard-reset the
+board** (`rst:0x7 HP_SYS_HP_WDT_RESET`). For the whole mark both cores have
+interrupts off, and the interrupt watchdog is 300 ms
+(`CONFIG_ESP_INT_WDT_TIMEOUT_MS`, checking both CPUs). Long before the
+watchdog fires, Ethernet, timers and the tick stop for the length of the mark.
+So fix 1 is safe only while marking stays well under 300 ms, which on this
+33 MB heap means about 2 MB of live objects.
+
+### Next: cooperative safepoints
+
+To stop the world without an ISR, the other thread parks *itself* in a
+FreeRTOS wait. The context switch saves all its registers to its stack,
+interrupts stay on, and no watchdog is involved. The collector raises a
+stop request and waits until every other running thread is parked or in a
+safe region. A thread checks the request at:
+- the VM's periodic check (where the GIL build bounces the GIL every
+  `MICROPY_PY_THREAD_GIL_VM_DIVISOR` jumps),
+- the GC-lock wait,
+- the existing `MP_THREAD_GIL_EXIT()`/`MP_THREAD_GIL_ENTER()` pairs around
+  blocking calls. These are no-ops without the GIL, and they would become
+  "entering/leaving a safe region". A thread blocked in C counts as parked,
+  and on the way out it waits if a collection is running.
+
+Without a collection, the cost is a load and a branch at each check. With
+one, the collector waits for the longest stretch between checks (a long C
+call such as `hashlib` over 64 KB). In effect this is a reader/writer lock that
+is only contended during GC: Python threads hold it shared and the collector
+takes it exclusively. It touches `py/` (the VM hook and the GIL macros) as
+well as the port, so it is a bigger patch, and the obvious candidate to
+upstream.
 
 rp2's `gc_collect()` has the same shape: it marks core 1's stack block while
 core 1 runs, and nothing pauses core 1. **But the repro didn't crash a Pico 2

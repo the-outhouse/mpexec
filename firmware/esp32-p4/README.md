@@ -35,6 +35,19 @@ All of it is opt-in. A build without the new variant behaves exactly as stock.
   straight away. It runs on until that core yields, and can block on a lock
   meanwhile. Giving that lock back then wakes a deleted task, which panicked
   the first version of the patch (`xTaskRemoveFromEventList`, NULL+4).
+- `py/mpconfig.h`, `py/gc.c`: two hooks around the mark phase,
+  `MICROPY_GC_HOOK_COLLECT_START()` (GC lock held, nothing marked yet) and
+  `MICROPY_GC_HOOK_MARK_DONE()` (before finalisers and the sweep). Both are
+  empty by default.
+- `mpconfigport.h`, `mpthreadport.c`: with the GIL off, the hooks park the
+  other core for the mark. An `esp_ipc_isr_call()` routine stores its
+  `s0`–`s11` for `mp_thread_gc_others()` to scan and spins until released,
+  and this core keeps its interrupts masked meanwhile. Without it, the
+  collector missed live objects the worker held only in registers
+  (`docs/todos/esp32-long-soak.md`, "First crash"). **Limit:** both cores
+  have interrupts off for the whole mark, and the interrupt watchdog is
+  300 ms, so a heap with more than ~2 MB of small live objects resets the
+  board. Cooperative safepoints are the planned replacement.
 - `boards/ESP32_GENERIC_P4/mpconfigvariant_PRE_REV3_MPEXEC.cmake`: the
   variant. It is pre-rev3 silicon (the Olimex ESP32-P4-DevKit is v1.3) with
   `MICROPY_PY_THREAD_GIL=0` and `MP_THREAD_COREID=0`. Its board name includes
