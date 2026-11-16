@@ -29,8 +29,8 @@ become the record), or fold the useful background into `docs/notes/`.
   the no-GIL P4 build. Ethernet and the harness are done. The first shakedown
   crashed, and `tests/ad-hoc/gc-race.py` reproduces it in about a minute. The
   collector on one core scans the other core while it is still running and
-  frees a dict's old table mid-resize. Needs a stop-the-world GC in the patch,
-  and a check whether rp2 has the same bug.
+  frees a dict's old table mid-resize. Needs a stop-the-world GC in the patch.
+  A Pico 2 ran the repro clean for 10 min.
 - [esp32-gc-lock.md](esp32-gc-lock.md) — DONE 2026-11-15: the no-GIL
   firmware's GC lock is now a spinning CAS lock like rp2's, replacing a
   FreeRTOS recursive mutex. Allocation dropped from 2–3× stock to ~1.1×.

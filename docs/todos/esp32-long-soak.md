@@ -4,8 +4,8 @@
 build. Run 0 (Ethernet) and the harness done 2026-11-16. A first shakedown on
 the patched build crashed, and it now reproduces in about a minute with
 `gc-race.py`. The collector scans the worker core while it runs
-([below](#first-crash-2026-11-16)). Next: a stop-the-world GC in the patch, and
-`gc-race.py` on rp2. The soak runs are blocked until then.
+([below](#first-crash-2026-11-16)). Next: a stop-the-world GC in the patch. The Pico 2
+didn't reproduce it in 10 min. The soak runs are blocked until the fix.
 **Board:** Olimex ESP32-P4-DevKit (pre-rev3, Ethernet, no C6), spin-GC-lock build
 **Relates to:** [esp32-pinned-core.md](esp32-pinned-core.md) (step 3 of its
 suggested order), [esp32-gc-lock.md](esp32-gc-lock.md),
@@ -180,11 +180,19 @@ registers onto its task stack, which `gc_others` then scans. Points to watch:
 - It's needed in both directions, because the worker's allocations trigger
   collections on core 0 as well.
 
-rp2's `mp_thread_gc_others()` has the same shape (it marks core 1's stack
-block while core 1 runs). Run `gc-race.py churn` on the Pico 2 next. If it
-crashes there too, it is an upstream MicroPython issue, not just this patch's.
-The rp2 analogue of the stall is `multicore_lockout_start_blocking()`, which
-`rp2_flash.c` already uses.
+rp2's `gc_collect()` has the same shape: it marks core 1's stack block while
+core 1 runs, and nothing pauses core 1. **But the repro didn't crash a Pico 2
+in 10 min** (W6100-EVB-Pico2, WIZnet's MicroPython 1.27.0 build, 2026-11-16).
+It made 1,829 checked `churn` iterations with zero errors. At the P4's rate (two
+crashes in ~1,200 iterations), a clean run that long has a ~5% chance, so rp2
+is much less exposed, though not shown to be safe. Possible reasons, untested:
+- the Cortex-M33 code spends less time in the window;
+- the P4's heap is in PSRAM behind per-core caches, and their coherence
+  between cores hasn't been checked;
+- rp2's 456 KB heap gives a different collection rhythm.
+An overnight `gc-race.py churn` on the Pico 2 would settle whether rp2 is
+affected at all. The rp2 analogue of the stall is
+`multicore_lockout_start_blocking()`, which `rp2_flash.c` already uses.
 
 Earlier `gc-race.py` modes ran clean: `rehash` (24-key dicts, back-to-back
 `gc.collect()`) did 120 s and 214 K collections. The worker barely ran

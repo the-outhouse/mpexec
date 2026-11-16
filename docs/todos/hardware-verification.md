@@ -76,6 +76,27 @@ inline  count_primes_blocking  result=None   job=  2811 ms  worst loop lag= 2789
 `caps.py` needs no changes for the RP2040 either. It is about 2× slower than
 the RP2350 on the same job, and has ~238 KB free versus ~449 KB.
 
+## W6100-EVB-Pico2 (2026-11-16)
+
+WIZnet's RP2350 board with a W6100 Ethernet chip, the Outhouse Framework's
+kind of hardware. It shipped running a Pico SDK demo (USB `2e8a:0009`). A
+1200-baud open of `/dev/ttyACM0` dropped it into BOOTSEL without the button.
+From there, WIZnet's `W6100_EVB_PICO2-v1.27.0.uf2` was copied onto the
+`RP2350` drive.
+
+```
+implementation : (name='micropython', version=(1, 27, 0, ''), _machine='W6100-EVB-Pico2 with RP2350', _build='W6100_EVB_PICO2', _thread='unsafe')
+uname          : (..., version='v1.27.0-WIZnet on 2025-12-30 (GNU 13.2.1 MinSizeRel)', machine='W6100-EVB-Pico2 with RP2350')
+mem_free       : 456688
+```
+
+With mpexec deployed, `probe()` gives `Capabilities(platform='rp2',
+threads=True, gil=False, cores=2, threading='parallel')`. The worker runs on
+core 1 and the loop on core 0, as on the Pico 2 W. `gc-race.py churn` ran
+clean for 10 min (see
+[esp32-long-soak.md](esp32-long-soak.md#first-crash-2026-11-16)). The W6100
+network bring-up is still to do.
+
 ## GC stall between cores (Pico 2 W, 2026-11-14)
 
 `tests/ad-hoc/gc-stall.py`: each core runs a tight loop for 1 s and records its
