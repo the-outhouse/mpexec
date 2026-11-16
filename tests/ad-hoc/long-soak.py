@@ -41,6 +41,18 @@ if "--fast" in getattr(sys, "argv", ()):   # CPython harness test: minutes, not 
     REPORT_MS, RESTART_MS = 5000, 12000
 
 
+def opts():
+    # Set by long-soak-host.py --board-opts before `import long_soak`.
+    try:
+        import builtins
+        return getattr(builtins, "SOAK_OPTS", None) or {}
+    except ImportError:
+        return {}
+
+
+OPTS = opts()
+
+
 def mem_free():
     f = getattr(gc, "mem_free", None)
     return f() if f else None
@@ -256,17 +268,33 @@ class Soak:
             self.hist = [0] * HIST_BINS
             self.hb_worst = 0
 
+    async def gc_probe(self):
+        # mem_free() only rises when a collection frees something: print each
+        # rise in the first 3 s, to see whether collections happen at start.
+        last = mem_free()
+        while ticks_diff(ticks_ms(), self.t0) < 3000:
+            await asyncio.sleep(0.01)
+            now = mem_free()
+            if now is not None and last is not None and now > last + 1024:
+                print("SOAK-GC t=%d freed=%d" % (ticks_diff(ticks_ms(), self.t0), now - last))
+            last = now
+
     async def run(self, lan_ip):
         asyncio.get_event_loop().set_exception_handler(self.loop_exception)
         caps = probe()
         self.ex = Executor(backend="thread")
         self.ex.start()
         server = await asyncio.start_server(self.echo, "0.0.0.0", PORT)
-        gc.collect()
+        if OPTS.get("precollect", True):
+            gc.collect()
         print("SOAK-START " + json.dumps({
             "ticks_ms": ticks_ms(), "threading": caps.threading, "cores": caps.cores,
             "platform": caps.platform, "machine": machine_name(), "ip": lan_ip,
-            "port": PORT, "kinds": [j[0] for j in self.jobs], "floor": mem_free()}))
+            "port": PORT, "kinds": [j[0] for j in self.jobs], "floor": mem_free(),
+            "opts": OPTS}))
+        self.t0 = ticks_ms()
+        if OPTS.get("gc_probe"):
+            asyncio.create_task(self.gc_probe())
         self.running.set()
         tasks = [asyncio.create_task(self.guard("slot", self.slot)) for _ in range(IN_FLIGHT)]
         for name in ("restarter", "heartbeat", "churn", "reporter"):

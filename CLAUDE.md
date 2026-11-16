@@ -28,7 +28,7 @@ host. Pure Python, no build step.
 - `src/main.py` — demo: loop lag per backend under a CPU-bound job.
 - `tests/lib/mpexec/*Test.py` — unittest suite. `tests/ad-hoc/` holds on-device
   scripts (`probe-caps.py`, `gc-stall.py`, `gc-tuning.py`, `parallel-check.py`,
-  `gc-soak.py`, `alloc-cost.py`, `gc-race.py`), plus the long soak:
+  `gc-soak.py`, `alloc-cost.py`, `gc-race.py`, `grow-race.py`), plus the long soak:
   `long-soak.py` runs on the board and `long-soak-host.py` drives it from the
   host (logs in `tests/ad-hoc/soak-logs/`, gitignored).
 - `firmware/esp32-p4/` — patch + podman build script for the experimental

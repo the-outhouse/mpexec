@@ -138,6 +138,8 @@ class Serial:
         except Exception:
             pass   # the reader thread is reopening the port
 
+    opts = None
+
     def launch(self, timeout=60):
         """Get a prompt, then soft reset from the raw REPL: a clean heap, no
         leftover worker, and boot.py/main.py are skipped. (Interrupting a
@@ -160,6 +162,10 @@ class Serial:
             if time.time() > end:
                 return False
             self.write(b"\x02")
+        if self.opts:
+            self.write(("import builtins, json; builtins.SOAK_OPTS = json.loads(%r)\r\n"
+                        % self.opts).encode())
+            time.sleep(0.3)
         self.write(b"import long_soak\r\n")
         return True
 
@@ -579,6 +585,7 @@ def main():
     ap.add_argument("--no-copy", action="store_true", help="don't copy long-soak.py to the board first")
     ap.add_argument("--decode", action="store_true", help="addr2line crash addresses afterwards (podman)")
     ap.add_argument("--local", action="store_true", help="run the board script on CPython instead")
+    ap.add_argument("--board-opts", help="JSON options for long-soak.py, e.g. '{\"precollect\": false}'")
     ap.add_argument("--elf", default=ELF, help="firmware elf to keep with the log, or 'none' (stock)")
     args = ap.parse_args()
     seconds = (args.hours or 0) * 3600 + (args.minutes or 0) * 60 or 3600
@@ -595,6 +602,7 @@ def main():
         if not args.no_copy:
             copy_script(args.device)
         board = Serial(args.device, log, lines)
+        board.opts = args.board_opts
         args.hang_s = 180
         reconnect = (120, 300)
     board.lines = lines

@@ -39,15 +39,19 @@ All of it is opt-in. A build without the new variant behaves exactly as stock.
   `MICROPY_GC_HOOK_COLLECT_START()` (GC lock held, nothing marked yet) and
   `MICROPY_GC_HOOK_MARK_DONE()` (before finalisers and the sweep). Both are
   empty by default.
-- `mpconfigport.h`, `mpthreadport.c`: with the GIL off, the hooks park the
-  other core for the mark. An `esp_ipc_isr_call()` routine stores its
-  `s0`–`s11` for `mp_thread_gc_others()` to scan and spins until released,
-  and this core keeps its interrupts masked meanwhile. Without it, the
-  collector missed live objects the worker held only in registers
-  (`docs/todos/esp32-long-soak.md`, "First crash"). **Limit:** both cores
-  have interrupts off for the whole mark, and the interrupt watchdog is
-  300 ms, so a heap with more than ~2 MB of small live objects resets the
-  board. Cooperative safepoints are the planned replacement.
+- `py/mpthread.h`, `py/vm.c`, `py/mpstate.h`, `py/runtime.h`,
+  `mpconfigport.h`, `mpthread[port].[ch]`: a cooperative stop-the-world for
+  the mark phase. Without it, the collector scanned the worker's stack while
+  the worker ran, and missed objects held only in registers
+  (`docs/todos/esp32-long-soak.md`, "First crash"). A no-GIL port may now
+  define `MP_THREAD_GIL_EXIT/ENTER` (here: leave/re-enter the heap, saving
+  `s0`–`s11` on EXIT) and `MP_THREAD_GC_SAFEPOINT()`, which the VM calls at its
+  periodic check. The collector waits until every other thread is parked or
+  in such a safe region. Interrupts stay on.
+- `py/gc.c` `gc_alloc()`: with `MICROPY_GC_SPLIT_HEAP_AUTO`, adding a heap
+  area and the search after it now run with the GC lock held. Upstream they
+  ran unlocked and then unlocked a lock they didn't hold, which let two threads
+  take the same block (`tests/ad-hoc/grow-race.py`).
 - `boards/ESP32_GENERIC_P4/mpconfigvariant_PRE_REV3_MPEXEC.cmake`: the
   variant. It is pre-rev3 silicon (the Olimex ESP32-P4-DevKit is v1.3) with
   `MICROPY_PY_THREAD_GIL=0` and `MP_THREAD_COREID=0`. Its board name includes

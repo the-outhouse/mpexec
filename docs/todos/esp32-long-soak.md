@@ -1,13 +1,16 @@
 # Long soak of the no-GIL ESP32-P4 firmware
 
 **Status:** planned 2026-11-15. This is the go/no-go for the `mpexec parallel`
-build. Run 0 (Ethernet) and the harness done 2026-11-16. A first shakedown on
-the patched build crashed, and it now reproduces in about a minute with
-`gc-race.py`. The collector scans the worker core while it runs
-([below](#first-crash-2026-11-16)). Fix 1 parks the other core in an ISR during
-marking. It cures the repro but trips the interrupt watchdog once marking
-passes ~300 ms. Next: cooperative safepoints. The Pico 2 ran 10 min clean (an
-overnight run is going). The soak runs are blocked until the fix.
+build. Run 0 (Ethernet), the harness and run 1 (stock control, 1 h, clean) done
+2026-11-16. The shakedown found two separate crashes in the patched build. Both
+now have repros and fixes in `mpexec-parallel.patch`:
+- [the collector scanning a running core](#first-crash-2026-11-16), fixed by
+  cooperative stop-the-world safepoints ([fix 2](#fix-2-cooperative-safepoints-2026-11-16));
+- [unlocked heap growth in `gc_alloc()`](#start-up-crash-unlocked-heap-growth-2026-11-16),
+  an upstream bug that only bites without the GIL.
+
+Next: run 2 (patched, 10 min smoke, then 1 h) on the fixed build. A Pico 2 ran
+`gc-race.py churn` overnight (results pending).
 **Board:** Olimex ESP32-P4-DevKit (pre-rev3, Ethernet, no C6), spin-GC-lock build
 **Relates to:** [esp32-pinned-core.md](esp32-pinned-core.md) (step 3 of its
 suggested order), [esp32-gc-lock.md](esp32-gc-lock.md),
@@ -212,28 +215,46 @@ watchdog fires, Ethernet, timers and the tick stop for the length of the mark.
 So fix 1 is safe only while marking stays well under 300 ms, which on this
 33 MB heap means about 2 MB of live objects.
 
-### Next: cooperative safepoints
+### Fix 2: cooperative safepoints (2026-11-16)
 
-To stop the world without an ISR, the other thread parks *itself* in a
-FreeRTOS wait. The context switch saves all its registers to its stack,
-interrupts stay on, and no watchdog is involved. The collector raises a
-stop request and waits until every other running thread is parked or in a
-safe region. A thread checks the request at:
-- the VM's periodic check (where the GIL build bounces the GIL every
-  `MICROPY_PY_THREAD_GIL_VM_DIVISOR` jumps),
-- the GC-lock wait,
-- the existing `MP_THREAD_GIL_EXIT()`/`MP_THREAD_GIL_ENTER()` pairs around
-  blocking calls. These are no-ops without the GIL, and they would become
-  "entering/leaving a safe region". A thread blocked in C counts as parked,
-  and on the way out it waits if a collection is running.
+Fix 2 replaces fix 1 in `mpexec-parallel.patch`. To stop the world without
+an ISR, every other Python thread parks *itself* in a FreeRTOS wait, so
+interrupts stay on and no watchdog is involved. Each thread is in one of three
+states:
+- RUNNING: it may touch the heap.
+- SAFE: between `MP_THREAD_GIL_EXIT()` and `MP_THREAD_GIL_ENTER()`, the 44
+  places where the GIL build releases the GIL (blocking I/O, sleeps, the
+  event-poll hook, lock waits). They are no-ops without the GIL today; now
+  EXIT stores the caller's `s0`–`s11` (via the leaf
+  `gc_helper_get_regs_and_sp()`), and ENTER waits while a collection is
+  marking. Waits on any `mp_thread_mutex` are safe regions too, so a thread
+  blocked on the qstr lock can't hold up a collector that owns it.
+- PARKED: it saw the stop request at a safepoint and blocked on its own
+  semaphore. Blocking saved all its registers onto its stack.
 
-Without a collection, the cost is a load and a branch at each check. With
-one, the collector waits for the longest stretch between checks (a long C
-call such as `hashlib` over 64 KB). In effect this is a reader/writer lock that
-is only contended during GC: Python threads hold it shared and the collector
-takes it exclusively. It touches `py/` (the VM hook and the GIL macros) as
-well as the port, so it is a bigger patch, and the obvious candidate to
-upstream.
+The safepoints are the VM's periodic check (`MP_THREAD_GC_SAFEPOINT()` in
+`vm.c`, where the GIL build bounces the GIL) and the GC-lock wait. The
+collector takes the GC lock, then `thread_mutex`, sets the request, and waits
+until no other thread is RUNNING. It marks, then clears the request and wakes
+the parked threads before the sweep and the finalisers. Thread and collector
+use seq_cst store-then-load (Dekker), so at least one of them always sees the
+other. The `py/` changes are `MP_THREAD_GC_SAFEPOINT()`, ports being able to
+define the GIL macros without a GIL, and a `gc_stop_state` pointer in
+`mp_state_thread_t`.
+
+The cost: with no collection running, a load and a branch at each VM check.
+With one, the collector waits for the longest stretch between safepoints, for
+example a C call that neither allocates nor blocks (`hashlib` over 64 KB).
+Native/viper code only stops when it allocates.
+
+Results on the P4:
+- `gc-race.py churn`: 3 × 120 s clean, and again 3 × 120 s with the heap fix
+  below. ~860–905 iterations a run, against 843 with fix 1.
+- 60 000-object heap with the worker running: 362 ms collection with no
+  reset. Fix 1 reset the board here.
+- Light-heap `gc.collect()`: 63 → 109 µs median with a worker running.
+- Main thread holding fresh objects across `time.sleep_ms(1)` and lock
+  calls while the worker churns: 6 × 30 s clean.
 
 rp2's `gc_collect()` has the same shape: it marks core 1's stack block while
 core 1 runs, and nothing pauses core 1. **But the repro didn't crash a Pico 2
@@ -252,6 +273,41 @@ affected at all. The rp2 analogue of the stall is
 Earlier `gc-race.py` modes ran clean: `rehash` (24-key dicts, back-to-back
 `gc.collect()`) did 120 s and 214 K collections. The worker barely ran
 between collections, and its tables were too small for a long copy loop.
+
+### Start-up crash: unlocked heap growth (2026-11-16)
+
+With fix 2 in place, 2 of 7 soak starts still panicked within ~200 ms of
+`SOAK-START`. Both crashes had the same PC: `str_modulo_format` →
+`arg_as_int` read a NULL argument out of a tuple that had just been built.
+Fix 1 showed it too: 1 of 10 starts, a `churn` dict slot holding ASCII key
+bytes (`MTVAL 0x345f3…`). In both, two live allocations overlapped.
+
+The cause is upstream `gc_alloc()` with `MICROPY_GC_SPLIT_HEAP_AUTO`. The
+esp32 heap starts at ~64 KB and grows on demand. When a search fails after a
+collection, `gc_alloc()` does `GC_EXIT()`, calls `gc_try_add_heap()` (which
+walks and extends the area list without the lock), then `continue`s. That
+searches and *marks* the allocation table without the lock, and finally
+`GC_EXIT()`s a lock it doesn't hold. If the other thread holds it at that
+moment, the stray unlock releases it under that thread, and both threads can
+take the same block. With the GIL the GC lock macros are no-ops, and rp2
+doesn't use split-heap-auto, so nobody hit it before. The heap grows in a
+session's first moments, which is why only starts crashed. `gc.mem_free()`
+includes the room the heap can still grow into, so step 1's probe saw
+nothing.
+
+The fix (in the patch): call `gc_try_add_heap()` with the GC lock still held,
+and keep holding it through the `continue`. It is released only on the two
+paths that leave the loop. It should go upstream on its own.
+
+Repro: `tests/ad-hoc/grow-race.py` (run after a soft reset). Two threads each
+build a ~6 MB live set of distinct objects, forcing ~10 heap growths while
+both allocate, then check every object. Before the fix 3 of 6 runs failed (one
+panic, two corrupted objects). After it, 8 of 8 ran clean.
+
+An A/B over 10 soak starts per build: the pre-fix build had 0 crashes, fix 1
+had 1 (the start crash above), and fix 2 before the heap fix had 0 more in 34
+starts after the first 2 of 7. The crash depends on timing, so start counts
+alone can't separate builds. The repro can.
 
 ## Runs
 
