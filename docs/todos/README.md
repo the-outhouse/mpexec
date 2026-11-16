@@ -26,12 +26,11 @@ become the record), or fold the useful background into `docs/notes/`.
   allocating ones. **Next:** the hours-long soak. The `caps.py` marker is
   still to do.
 - [esp32-long-soak.md](esp32-long-soak.md) — **next**: the go/no-go soak for
-  the no-GIL P4 build. Mixed jobs run through the real `Executor` for 8 h or
-  more, with host-driven Ethernet echo traffic, worker restarts and crash/hang
-  watchdogs. Ethernet and the harness are done. The first shakedown hit one
-  rare worker-core panic: a dict key freed mid-rehash, suspected to be the
-  collector missing the other core's registers. Next is the 1 h stock control
-  run, then a fast repro.
+  the no-GIL P4 build. Ethernet and the harness are done. The first shakedown
+  crashed, and `tests/ad-hoc/gc-race.py` reproduces it in about a minute. The
+  collector on one core scans the other core while it is still running and
+  frees a dict's old table mid-resize. Needs a stop-the-world GC in the patch,
+  and a check whether rp2 has the same bug.
 - [esp32-gc-lock.md](esp32-gc-lock.md) — DONE 2026-11-15: the no-GIL
   firmware's GC lock is now a spinning CAS lock like rp2's, replacing a
   FreeRTOS recursive mutex. Allocation dropped from 2–3× stock to ~1.1×.

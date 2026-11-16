@@ -2,8 +2,10 @@
 
 **Status:** planned 2026-11-15. This is the go/no-go for the `mpexec parallel`
 build. Run 0 (Ethernet) and the harness done 2026-11-16. A first shakedown on
-the patched build crashed once ([below](#first-crash-2026-11-16)). Next: run 1
-(stock control), then chase the crash.
+the patched build crashed, and it now reproduces in about a minute with
+`gc-race.py`. The collector scans the worker core while it runs
+([below](#first-crash-2026-11-16)). Next: a stop-the-world GC in the patch, and
+`gc-race.py` on rp2. The soak runs are blocked until then.
 **Board:** Olimex ESP32-P4-DevKit (pre-rev3, Ethernet, no C6), spin-GC-lock build
 **Relates to:** [esp32-pinned-core.md](esp32-pinned-core.md) (step 3 of its
 suggested order), [esp32-gc-lock.md](esp32-gc-lock.md),
@@ -136,29 +138,57 @@ whose memory had already been freed and re-zeroed. The relaunched soak ran
 3 min, then a separate 20 min run ran clean (13 800 jobs, one worker restart),
 so it is rare: one crash in ~23 min of patched runtime.
 
-Suspected cause: **the collector can't see the other core's live
-references.** `mp_thread_gc_others()` scans the other thread's stack memory,
-but not its CPU registers, and it does so while that thread is still running
-and writing to its stack. Under the GIL that is safe, because a waiting thread
-has spilled its registers. Without the GIL, `mp_map_rehash()` is a concrete
-window: it installs `new_table`, then copies entries out of `old_table`, which
-is now referenced only by a local. That loop doesn't allocate, so it never
-waits on the GC lock. A collection on core 1 at that moment frees the keys not
-yet moved. rp2's `mp_thread_gc_others()` has the same gap in principle: it
-marks core 1's stack block, not its registers.
+**Reproduced in about a minute** with `tests/ad-hoc/gc-race.py` in `churn` mode. The
+worker runs this same `churn`, checked, and the main thread allocates against
+a ~160 KB live set with `gc.threshold(32 KB)`. Three 120 s runs crashed at
+~15 s and ~45 s, and one ran clean. The second dump is more specific:
 
-A likely fix is stop-the-world: park the other core for the whole collection
-(on esp32, e.g. `esp_ipc_isr_stall_other_cpu()`, whose interrupt saves the
-parked task's registers onto its own stack before `gc_others` scans it). Watch
-for deadlocks on locks the parked core might hold (`thread_mutex`, the qstr
-lock). Before any fix:
+```
+mp_map_lookup  py/map.c:315 (table full: rehash)
+  → mp_map_rehash → m_del(old_table) → gc_free  py/gc.c:1081   MTVAL 0x10
+```
 
-- Reproduce in minutes: `churn` alone, small dicts that rehash often, and
-  frequent collections (a small `gc.threshold()`, or a loop-side
-  `gc.collect()` every few ms).
-- Confirm the mechanism, for example by running the same repro with the
-  worker's dict pre-sized so it never rehashes.
-- Check whether the same repro breaks rp2 (`docs/todos/rp2-core1-hazards.md`).
+The worker faulted while freeing the old table of a dict it was resizing. The
+table had already been freed, by a collection on core 1. The first crash fits
+the same story: keys that only the old table still referenced were freed and
+their blocks reused as zeroed `bytes`/`bytearray`.
+
+**Cause: the collector scans a core that is still running.**
+`mp_thread_gc_others()` scans the worker's whole stack region, but it does so
+while the worker keeps executing, and it never sees the worker's registers.
+`mp_map_rehash()` sets `map->table = new_table` and then copies entries out of
+`old_table`, which is now held only in a local. That local lives in a
+callee-saved register and is on the stack only while the loop is inside
+`mp_map_lookup()`. The copy loop doesn't allocate, so the GC lock doesn't hold
+it back. A collection that runs during the loop misses `old_table` (and the
+keys not yet moved) whenever its scan of the worker's stack lands between
+calls. Under the GIL this can't happen, because the other thread is a blocked
+FreeRTOS task and the context switch saves its registers to its stack.
+
+The rehash is just the first window the soak found. Any C code holding a heap
+pointer in a register or a short-lived stack slot while the other core
+collects is exposed. So spilling registers in the GC-lock wait path is not
+enough, and the other core has to be stopped for the collection
+(stop-the-world). On esp32, `esp_ipc_isr_stall_other_cpu()` around
+`gc_collect()` should work: the stall interrupt saves the parked task's
+registers onto its task stack, which `gc_others` then scans. Points to watch:
+
+- Take `thread_mutex` before stalling. `mp_thread_gc_others()` needs it, and a
+  core parked while holding it would deadlock.
+- The stall lasts as long as the collection (~6 ms on a heavy heap). Anything
+  else on that core, including lwIP/EMAC if they land there, waits that long.
+- It's needed in both directions, because the worker's allocations trigger
+  collections on core 0 as well.
+
+rp2's `mp_thread_gc_others()` has the same shape (it marks core 1's stack
+block while core 1 runs). Run `gc-race.py churn` on the Pico 2 next. If it
+crashes there too, it is an upstream MicroPython issue, not just this patch's.
+The rp2 analogue of the stall is `multicore_lockout_start_blocking()`, which
+`rp2_flash.c` already uses.
+
+Earlier `gc-race.py` modes ran clean: `rehash` (24-key dicts, back-to-back
+`gc.collect()`) did 120 s and 214 K collections. The worker barely ran
+between collections, and its tables were too small for a long copy loop.
 
 ## Runs
 
