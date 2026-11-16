@@ -16,7 +16,7 @@ index 0000000..65f09ba
 +    MP_THREAD_COREID=0
 +)
 diff --git a/ports/esp32/mpconfigport.h b/ports/esp32/mpconfigport.h
-index 45d789f..8b8cbb5 100644
+index 45d789f..e59d18d 100644
 --- a/ports/esp32/mpconfigport.h
 +++ b/ports/esp32/mpconfigport.h
 @@ -83,8 +83,18 @@
@@ -28,8 +28,8 @@ index 45d789f..8b8cbb5 100644
 +#endif
  #define MICROPY_PY_THREAD_GIL_VM_DIVISOR    (32)
 +#if !MICROPY_PY_THREAD_GIL
-+// Without the GIL the other core keeps running Python during a collection, so
-+// it is parked for the mark phase (see mpthreadport.c).
++// Without the GIL other threads keep running Python during a collection, so
++// the collector stops them for the mark phase (see mpthreadport.c).
 +void mp_thread_gc_pause_others(void);
 +void mp_thread_gc_resume_others(void);
 +#define MICROPY_GC_HOOK_COLLECT_START()     mp_thread_gc_pause_others()
@@ -39,22 +39,18 @@ index 45d789f..8b8cbb5 100644
  #define MICROPY_GC_SPLIT_HEAP               (1)
  #define MICROPY_GC_SPLIT_HEAP_AUTO          (1)
 diff --git a/ports/esp32/mpthreadport.c b/ports/esp32/mpthreadport.c
-index 67917e3..0429e35 100644
+index 67917e3..bbe7993 100644
 --- a/ports/esp32/mpthreadport.c
 +++ b/ports/esp32/mpthreadport.c
-@@ -34,6 +34,11 @@
+@@ -34,6 +34,7 @@
  #include "mpthreadport.h"
  
  #include "esp_task.h"
 +#include "esp_cpu.h"
-+#if !MICROPY_PY_THREAD_GIL
-+#include "esp_attr.h"
-+#include "esp_ipc_isr.h"
-+#endif
  
  #if MICROPY_PY_THREAD
  
-@@ -41,6 +46,12 @@
+@@ -41,6 +42,12 @@
  #define MP_THREAD_DEFAULT_STACK_SIZE                    (MP_THREAD_MIN_STACK_SIZE + MICROPY_STACK_CHECK_MARGIN)
  #define MP_THREAD_PRIORITY                              (ESP_TASK_PRIO_MIN + 1)
  
@@ -67,91 +63,162 @@ index 67917e3..0429e35 100644
  typedef enum {
      MP_THREAD_RUN_STATE_NEW,
      MP_THREAD_RUN_STATE_RUNNING,
-@@ -78,8 +89,102 @@ void mp_thread_init(void *stack, uint32_t stack_len) {
+@@ -55,12 +62,23 @@ typedef struct _mp_thread_t {
+     void *stack;            // pointer to the stack
+     size_t stack_len;       // number of words in the stack
+     struct _mp_thread_t *next;
++    #if !MICROPY_PY_THREAD_GIL
++    // Stop-the-world GC handshake, see mp_thread_gc_pause_others().
++    volatile uint32_t gc_state; // GC_TS_*
++    uint32_t gc_depth;          // nesting of GIL_EXIT (safe regions)
++    uintptr_t gc_regs[12];      // s0-s11 at the outermost GIL_EXIT
++    SemaphoreHandle_t gc_sem;   // wakes the thread when parked
++    StaticSemaphore_t gc_sem_buf;
++    #endif
+ } mp_thread_t;
+ 
+ // the mutex controls access to the linked list
+ static mp_thread_mutex_t thread_mutex;
+ static mp_thread_t thread_entry0;
+ static mp_thread_t *thread = NULL; // root pointer, handled by mp_thread_gc_others
++#if !MICROPY_PY_THREAD_GIL
++static void gc_thread_init(mp_thread_t *th);
++#endif
+ 
+ void mp_thread_init(void *stack, uint32_t stack_len) {
+     mp_thread_set_state(&mp_state_ctx.thread);
+@@ -73,13 +91,146 @@ void mp_thread_init(void *stack, uint32_t stack_len) {
+     thread_entry0.next = NULL;
+     thread = &thread_entry0;
+     mp_thread_mutex_init(&thread_mutex);
++    #if !MICROPY_PY_THREAD_GIL
++    mp_thread_gc_stop_req = 0;
++    gc_thread_init(&thread_entry0);
++    mp_state_ctx.thread.gc_stop_state = &thread_entry0;
++    #endif
+ 
+     // memory barrier to ensure above data is committed
      __sync_synchronize();
  }
  
 +#if !MICROPY_PY_THREAD_GIL
 +
-+// Stop-the-world for the mark phase. Without the GIL the other core keeps
-+// running Python while this one collects. Scanning its stack then races with
-+// it, and its registers aren't seen at all: mp_map_rehash(), for one, holds a
-+// dict's old table only in a callee-saved register while it copies entries,
-+// so a collection could free the table and the keys not yet moved
-+// (docs/todos/esp32-long-soak.md in mpexec).
++// Stop-the-world for the mark phase, cooperatively.
 +//
-+// So from just after the GC lock is taken until marking is done, the other
-+// core is parked in an IPC ISR (level 4/5, so it preempts critical sections)
-+// that first stores s0-s11 where mp_thread_gc_others() scans them. The IPC
-+// handler itself already pushed a0-a7/t0-t6/ra onto the interrupted stack,
-+// which is scanned with that thread's stack. While the other core is parked
-+// it may hold any spinlock, including the kernel's, so this core keeps its
-+// own interrupts masked until it is released: marking only reads and writes
-+// the heap. Lock order: GC lock, then thread_mutex (as mp_thread_deinit).
++// Without the GIL the other core keeps running Python while this one
++// collects. Scanning its stack then races with it, and its registers aren't
++// seen at all: mp_map_rehash(), for one, holds a dict's old table only in a
++// callee-saved register while it copies entries, so a collection could free
++// the table and the keys not yet moved (docs/todos/esp32-long-soak.md in
++// mpexec). So the collector stops every other Python thread before marking,
++// and each thread stops *itself*, so that interrupts stay on and no watchdog
++// is involved. A thread is in one of three states:
++//
++//  - RUNNING: may touch the heap. The collector waits for it to leave this.
++//  - SAFE: between MP_THREAD_GIL_EXIT() and MP_THREAD_GIL_ENTER(), the
++//    places where the GIL build releases the GIL (blocking I/O, sleeps, lock
++//    waits). It doesn't touch the heap there, by the same rule as under the
++//    GIL. EXIT stored its caller's s0-s11 in gc_regs, which are scanned
++//    along with its stack.
++//  - PARKED: blocked on gc_sem until the mark is done. Blocking saved all its
++//    registers onto its stack, which is scanned.
++//
++// A RUNNING thread parks at MP_THREAD_GC_SAFEPOINT() (the VM's periodic
++// check, and the GC-lock wait) when mp_thread_gc_stop_req is set. ENTER
++// parks too if a stop is in progress. A thread stores its state, then reads
++// the request; the collector stores the request, then reads the states. Both
++// use seq_cst accesses, so at least one of them sees the other.
++//
++// The collector holds the GC lock and then thread_mutex (the order
++// mp_thread_deinit() uses), so no thread can start, finish or be created
++// meanwhile. Waits on any mp_thread_mutex are safe regions, so a thread
++// blocked on a lock the collector holds doesn't hold the collection up.
++// What can hold it up: a long C call that neither allocates nor reaches a
++// safe region (hashing a big buffer, say). The collector waits it out.
 +
-+#if !CONFIG_IDF_TARGET_ARCH_RISCV
-+#error "parking the other core for the GC is only implemented for RISC-V"
-+#endif
++enum { GC_TS_RUNNING = 0, GC_TS_SAFE = 1, GC_TS_PARKED = 2 };
 +
-+typedef struct {
-+    volatile uint32_t parked;
-+    volatile uint32_t release;
-+    void *sregs[12];
-+} gc_park_t;
++volatile uint32_t mp_thread_gc_stop_req;
++static uintptr_t gc_scratch_regs[12];
 +
-+static gc_park_t gc_park;
-+static bool gc_park_active;
-+static UBaseType_t gc_park_irq_state;
++static mp_thread_t *gc_self(void) {
++    mp_state_thread_t *ts = mp_thread_get_state();
++    return ts != NULL ? ts->gc_stop_state : NULL;
++}
 +
-+static void IRAM_ATTR gc_park_other(void *arg) {
-+    gc_park_t *p = arg;
-+    // Any s-register this function's prologue clobbers was saved onto the
-+    // interrupted stack, which is scanned too.
-+    __asm__ volatile (
-+        "sw s0, 0(%0)\n"
-+        "sw s1, 4(%0)\n"
-+        "sw s2, 8(%0)\n"
-+        "sw s3, 12(%0)\n"
-+        "sw s4, 16(%0)\n"
-+        "sw s5, 20(%0)\n"
-+        "sw s6, 24(%0)\n"
-+        "sw s7, 28(%0)\n"
-+        "sw s8, 32(%0)\n"
-+        "sw s9, 36(%0)\n"
-+        "sw s10, 40(%0)\n"
-+        "sw s11, 44(%0)\n"
-+        : : "r" (p->sregs) : "memory");
-+    __atomic_store_n(&p->parked, 1, __ATOMIC_RELEASE);
-+    while (!__atomic_load_n(&p->release, __ATOMIC_ACQUIRE)) {
++static void gc_thread_init(mp_thread_t *th) {
++    th->gc_state = GC_TS_RUNNING;
++    th->gc_depth = 0;
++    th->gc_sem = xSemaphoreCreateBinaryStatic(&th->gc_sem_buf);
++}
++
++uintptr_t *mp_thread_gc_safe_regs(void) {
++    mp_thread_t *me = gc_self();
++    // Only the outermost EXIT's registers matter; nested ones are scratch.
++    return (me != NULL && me->gc_depth == 0) ? me->gc_regs : gc_scratch_regs;
++}
++
++void mp_thread_gc_safe_enter(uintptr_t sp) {
++    (void)sp;
++    mp_thread_t *me = gc_self();
++    if (me != NULL && me->gc_depth++ == 0) {
++        __atomic_store_n(&me->gc_state, GC_TS_SAFE, __ATOMIC_SEQ_CST);
 +    }
 +}
 +
-+void mp_thread_gc_pause_others(void) {
-+    mp_thread_mutex_lock(&thread_mutex, 1);
-+    gc_park_active = false;
-+    TaskHandle_t self = xTaskGetCurrentTaskHandle();
-+    for (mp_thread_t *th = thread; th != NULL; th = th->next) {
-+        if (th->id != self && th->run_state == MP_THREAD_RUN_STATE_RUNNING) {
-+            gc_park_active = true;
-+            break;
++// Become RUNNING, unless a stop is in progress: then park until it's over.
++static void gc_run_or_park(mp_thread_t *me) {
++    for (;;) {
++        __atomic_store_n(&me->gc_state, GC_TS_RUNNING, __ATOMIC_SEQ_CST);
++        if (!__atomic_load_n(&mp_thread_gc_stop_req, __ATOMIC_SEQ_CST)) {
++            return;
++        }
++        __atomic_store_n(&me->gc_state, GC_TS_PARKED, __ATOMIC_SEQ_CST);
++        // A stale give from an earlier stop just goes round the loop again.
++        while (__atomic_load_n(&mp_thread_gc_stop_req, __ATOMIC_SEQ_CST)) {
++            xSemaphoreTake(me->gc_sem, portMAX_DELAY);
 +        }
 +    }
-+    if (!gc_park_active) {
-+        return; // no other Python thread: nothing to stop
-+    }
-+    gc_park_irq_state = portSET_INTERRUPT_MASK_FROM_ISR();
-+    gc_park.parked = 0;
-+    gc_park.release = 0;
-+    esp_ipc_isr_call(gc_park_other, &gc_park);
-+    while (!__atomic_load_n(&gc_park.parked, __ATOMIC_ACQUIRE)) {
++}
++
++void mp_thread_gc_safe_exit(void) {
++    mp_thread_t *me = gc_self();
++    if (me != NULL && me->gc_depth > 0 && --me->gc_depth == 0) {
++        gc_run_or_park(me);
 +    }
 +}
 +
++void mp_thread_gc_park(void) {
++    mp_thread_t *me = gc_self();
++    if (me != NULL && me->gc_depth == 0) {
++        gc_run_or_park(me);
++    }
++}
++
++// MICROPY_GC_HOOK_COLLECT_START: the GC lock is held, nothing is marked yet.
++void mp_thread_gc_pause_others(void) {
++    mp_thread_mutex_lock(&thread_mutex, 1);
++    __atomic_store_n(&mp_thread_gc_stop_req, 1, __ATOMIC_SEQ_CST);
++    TaskHandle_t self = xTaskGetCurrentTaskHandle();
++    for (mp_thread_t *th = thread; th != NULL; th = th->next) {
++        if (th->id == self || th->run_state != MP_THREAD_RUN_STATE_RUNNING) {
++            continue;
++        }
++        while (__atomic_load_n(&th->gc_state, __ATOMIC_SEQ_CST) == GC_TS_RUNNING) {
++            taskYIELD(); // in case it's on this core, at the same priority
++        }
++    }
++}
++
++// MICROPY_GC_HOOK_MARK_DONE: before finalisers and the sweep.
 +void mp_thread_gc_resume_others(void) {
-+    if (gc_park_active) {
-+        gc_park_active = false;
-+        __atomic_store_n(&gc_park.release, 1, __ATOMIC_RELEASE);
-+        portCLEAR_INTERRUPT_MASK_FROM_ISR(gc_park_irq_state);
++    __atomic_store_n(&mp_thread_gc_stop_req, 0, __ATOMIC_SEQ_CST);
++    TaskHandle_t self = xTaskGetCurrentTaskHandle();
++    for (mp_thread_t *th = thread; th != NULL; th = th->next) {
++        if (th->id != self && th->run_state == MP_THREAD_RUN_STATE_RUNNING
++            && __atomic_load_n(&th->gc_state, __ATOMIC_SEQ_CST) == GC_TS_PARKED) {
++            xSemaphoreGive(th->gc_sem);
++        }
 +    }
 +    mp_thread_mutex_unlock(&thread_mutex);
 +}
@@ -163,16 +230,19 @@ index 67917e3..0429e35 100644
      mp_thread_mutex_lock(&thread_mutex, 1);
 +    #else
 +    // thread_mutex is held by mp_thread_gc_pause_others().
-+    if (gc_park_active) {
-+        gc_collect_root(gc_park.sregs, MP_ARRAY_SIZE(gc_park.sregs));
-+    }
 +    #endif
      for (mp_thread_t *th = thread; th != NULL; th = th->next) {
          gc_collect_root((void **)&th, 1);
          gc_collect_root(&th->arg, 1); // probably not needed
-@@ -91,7 +196,9 @@ void mp_thread_gc_others(void) {
+@@ -90,8 +241,15 @@ void mp_thread_gc_others(void) {
+             continue;
          }
          gc_collect_root(th->stack, th->stack_len);
++        #if !MICROPY_PY_THREAD_GIL
++        if (th->gc_state == GC_TS_SAFE) {
++            gc_collect_root((void **)th->gc_regs, MP_ARRAY_SIZE(th->gc_regs));
++        }
++        #endif
      }
 +    #if MICROPY_PY_THREAD_GIL
      mp_thread_mutex_unlock(&thread_mutex);
@@ -180,7 +250,32 @@ index 67917e3..0429e35 100644
  }
  
  mp_state_thread_t *mp_thread_get_state(void) {
-@@ -154,7 +261,7 @@ mp_uint_t mp_thread_create_ex(void *(*entry)(void *), void *arg, size_t *stack_s
+@@ -111,6 +269,12 @@ void mp_thread_start(void) {
+     for (mp_thread_t *th = thread; th != NULL; th = th->next) {
+         if (th->id == xTaskGetCurrentTaskHandle()) {
+             th->run_state = MP_THREAD_RUN_STATE_RUNNING;
++            #if !MICROPY_PY_THREAD_GIL
++            // No collection can be in progress: it would hold thread_mutex.
++            th->gc_state = GC_TS_RUNNING;
++            th->gc_depth = 0;
++            MP_STATE_THREAD(gc_stop_state) = th;
++            #endif
+             break;
+         }
+     }
+@@ -124,6 +288,11 @@ static void freertos_entry(void *arg) {
+     if (ext_thread_entry) {
+         ext_thread_entry(arg);
+     }
++    #if !MICROPY_PY_THREAD_GIL
++    // The thread's mp_state_thread_t lived in that call's stack frame, and
++    // the thread_mutex wait below may look at it.
++    mp_thread_set_state(NULL);
++    #endif
+ 
+     // Remove the thread from the linked-list of active threads.
+     mp_thread_mutex_lock(&thread_mutex, 1);
+@@ -154,7 +323,7 @@ mp_uint_t mp_thread_create_ex(void *(*entry)(void *), void *arg, size_t *stack_s
      mp_thread_mutex_lock(&thread_mutex, 1);
  
      // create thread
@@ -189,7 +284,46 @@ index 67917e3..0429e35 100644
      if (result != pdPASS) {
          mp_thread_mutex_unlock(&thread_mutex);
          mp_raise_msg(&mp_type_OSError, MP_ERROR_TEXT("can't create thread"));
-@@ -213,6 +320,17 @@ void mp_thread_deinit(void) {
+@@ -162,6 +331,9 @@ mp_uint_t mp_thread_create_ex(void *(*entry)(void *), void *arg, size_t *stack_s
+ 
+     // add thread to linked list of all threads
+     th->run_state = MP_THREAD_RUN_STATE_NEW;
++    #if !MICROPY_PY_THREAD_GIL
++    gc_thread_init(th);
++    #endif
+     th->arg = arg;
+     th->stack = pxTaskGetStackStart(th->id);
+     th->stack_len = *stack_size / sizeof(uintptr_t);
+@@ -182,6 +354,9 @@ void mp_thread_finish(void) {
+     for (mp_thread_t *th = thread; th != NULL; th = th->next) {
+         if (th->id == xTaskGetCurrentTaskHandle()) {
+             th->run_state = MP_THREAD_RUN_STATE_FINISHED;
++            #if !MICROPY_PY_THREAD_GIL
++            MP_STATE_THREAD(gc_stop_state) = NULL; // the collector ignores it now
++            #endif
+             break;
+         }
+     }
+@@ -196,6 +371,18 @@ void mp_thread_mutex_init(mp_thread_mutex_t *mutex) {
+ }
+ 
+ int mp_thread_mutex_lock(mp_thread_mutex_t *mutex, int wait) {
++    #if !MICROPY_PY_THREAD_GIL
++    // A blocking wait is a safe region, so a collector holding this lock (the
++    // qstr lock, say) doesn't wait for us while we wait for it.
++    if (wait && xSemaphoreTake(mutex->handle, 0) != pdTRUE) {
++        MP_THREAD_GIL_EXIT();
++        BaseType_t got = xSemaphoreTake(mutex->handle, portMAX_DELAY);
++        MP_THREAD_GIL_ENTER();
++        return pdTRUE == got;
++    } else if (wait) {
++        return 1;
++    }
++    #endif
+     return pdTRUE == xSemaphoreTake(mutex->handle, wait ? portMAX_DELAY : 0);
+ }
+ 
+@@ -213,6 +400,17 @@ void mp_thread_deinit(void) {
      assert(thread_entry0.id == xTaskGetCurrentTaskHandle());
      assert(thread_entry0.next == NULL);
  
@@ -207,7 +341,7 @@ index 67917e3..0429e35 100644
      // Delete all tasks except the main one.
      mp_thread_mutex_lock(&thread_mutex, 1);
      for (mp_thread_t *th = thread; th != NULL; th = th->next) {
-@@ -221,10 +339,65 @@ void mp_thread_deinit(void) {
+@@ -221,10 +419,67 @@ void mp_thread_deinit(void) {
          }
      }
      thread = &thread_entry0;
@@ -255,6 +389,8 @@ index 67917e3..0429e35 100644
 +        if (!wait) {
 +            return 0;
 +        }
++        // The collector holds this lock while it waits for us to stop.
++        MP_THREAD_GC_SAFEPOINT();
 +        taskYIELD();
 +    }
 +    // IDF's CAS has no acquire ordering (and no compiler barrier), so fence
@@ -274,10 +410,10 @@ index 67917e3..0429e35 100644
 +
  #endif // MICROPY_PY_THREAD
 diff --git a/ports/esp32/mpthreadport.h b/ports/esp32/mpthreadport.h
-index 54e35d6..93f91fa 100644
+index 54e35d6..6bb9b3c 100644
 --- a/ports/esp32/mpthreadport.h
 +++ b/ports/esp32/mpthreadport.h
-@@ -38,6 +38,13 @@ typedef struct _mp_thread_mutex_t {
+@@ -38,8 +38,31 @@ typedef struct _mp_thread_mutex_t {
      StaticSemaphore_t buffer;
  } mp_thread_mutex_t;
  
@@ -291,6 +427,24 @@ index 54e35d6..93f91fa 100644
  void mp_thread_init(void *stack, uint32_t stack_len);
  void mp_thread_gc_others(void);
  void mp_thread_deinit(void);
+ 
++#if !MICROPY_PY_THREAD_GIL
++// Stop-the-world GC handshake (see mpthreadport.c). GIL_EXIT/ENTER become
++// "leave/re-enter the heap": EXIT first stores the caller's callee-saved
++// registers (gc_helper_get_regs_and_sp is a leaf, so they are exactly the
++// caller's), and ENTER waits while a collection is marking.
++extern volatile uint32_t mp_thread_gc_stop_req;
++uintptr_t *mp_thread_gc_safe_regs(void);
++uintptr_t gc_helper_get_regs_and_sp(uintptr_t *regs);
++void mp_thread_gc_safe_enter(uintptr_t sp);
++void mp_thread_gc_safe_exit(void);
++void mp_thread_gc_park(void);
++#define MP_THREAD_GIL_EXIT() mp_thread_gc_safe_enter(gc_helper_get_regs_and_sp(mp_thread_gc_safe_regs()))
++#define MP_THREAD_GIL_ENTER() mp_thread_gc_safe_exit()
++#define MP_THREAD_GC_SAFEPOINT() do { if (mp_thread_gc_stop_req) { mp_thread_gc_park(); } } while (0)
++#endif
++
+ #endif // MICROPY_INCLUDED_ESP32_MPTHREADPORT_H
 diff --git a/py/gc.c b/py/gc.c
 index a75d26e..9660236 100644
 --- a/py/gc.c
@@ -333,3 +487,75 @@ index c7c1efe..b081f86 100644
  // Whether to provide m_tracked_calloc, m_tracked_free functions
  #ifndef MICROPY_TRACKED_ALLOC
  #define MICROPY_TRACKED_ALLOC (0)
+diff --git a/py/mpstate.h b/py/mpstate.h
+index 7335309..df152cf 100644
+--- a/py/mpstate.h
++++ b/py/mpstate.h
+@@ -288,6 +288,12 @@ typedef struct _mp_state_thread_t {
+     // Stack top at the start of program
+     char *stack_top;
+ 
++    #if MICROPY_PY_THREAD && !MICROPY_PY_THREAD_GIL
++    // The port's per-thread state for stopping the world during a GC, or NULL
++    // until the port has registered the thread.
++    void *gc_stop_state;
++    #endif
++
+     #if MICROPY_STACK_CHECK
+     size_t stack_limit;
+     #endif
+diff --git a/py/mpthread.h b/py/mpthread.h
+index 795f230..84f8d65 100644
+--- a/py/mpthread.h
++++ b/py/mpthread.h
+@@ -61,8 +61,20 @@ void mp_thread_recursive_mutex_unlock(mp_thread_recursive_mutex_t *mutex);
+ #define MP_THREAD_GIL_ENTER() mp_thread_mutex_lock(&MP_STATE_VM(gil_mutex), 1)
+ #define MP_THREAD_GIL_EXIT() mp_thread_mutex_unlock(&MP_STATE_VM(gil_mutex))
+ #else
++// Without a GIL a port may still define these: they mark where a thread stops
++// touching the heap (EXIT) and starts again (ENTER), which is what a
++// stop-the-world GC needs to know.
++#ifndef MP_THREAD_GIL_ENTER
+ #define MP_THREAD_GIL_ENTER()
++#endif
++#ifndef MP_THREAD_GIL_EXIT
+ #define MP_THREAD_GIL_EXIT()
+ #endif
++#endif
++
++// A point where a running thread may be stopped for a GC (no-GIL ports).
++#ifndef MP_THREAD_GC_SAFEPOINT
++#define MP_THREAD_GC_SAFEPOINT()
++#endif
+ 
+ #endif // MICROPY_INCLUDED_PY_MPTHREAD_H
+diff --git a/py/runtime.h b/py/runtime.h
+index 7547cad..9624954 100644
+--- a/py/runtime.h
++++ b/py/runtime.h
+@@ -172,6 +172,11 @@ static inline void mp_thread_init_state(mp_state_thread_t *ts, size_t stack_size
+     // GC starts off unlocked
+     ts->gc_lock_depth = 0;
+ 
++    #if MICROPY_PY_THREAD && !MICROPY_PY_THREAD_GIL
++    // Not registered for GC stops until the port's mp_thread_start().
++    ts->gc_stop_state = NULL;
++    #endif
++
+     // There are no pending jump callbacks or exceptions yet
+     ts->nlr_top = NULL;
+     ts->nlr_jump_callback_top = NULL;
+diff --git a/py/vm.c b/py/vm.c
+index ed0ddd6..1abae61 100644
+--- a/py/vm.c
++++ b/py/vm.c
+@@ -1345,6 +1345,9 @@ pending_exception_check:
+                 // occur every few instructions.
+                 MICROPY_VM_HOOK_LOOP
+ 
++                // Without a GIL: stop here if another thread wants to GC.
++                MP_THREAD_GC_SAFEPOINT();
++
+                 // Check for pending exceptions or scheduled tasks to run.
+                 // Note: it's safe to just call mp_handle_pending(...), but
+                 // we can inline the check for the common case where there is
