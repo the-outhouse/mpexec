@@ -3,7 +3,7 @@
 watchdogs and a summary. See docs/todos/esp32-long-soak.md.
 
     python tests/ad-hoc/long-soak-host.py --hours 1 --expect timesliced --label stock --elf none
-    python tests/ad-hoc/long-soak-host.py --hours 8 --expect parallel --label nogil
+    systemd-inhibit --what=sleep:idle python tests/ad-hoc/long-soak-host.py --hours 8 --expect parallel --label nogil
     python tests/ad-hoc/long-soak-host.py --local --minutes 2      # test the harness on CPython
 
 Ctrl-C ends the run early and still writes the summary. Logs go to
@@ -139,19 +139,27 @@ class Serial:
             pass   # the reader thread is reopening the port
 
     def launch(self, timeout=60):
-        """Get a prompt, soft reset (clean heap, no leftover worker), get a
-        prompt again past main.py, then start the soak."""
-        for step in ("interrupt", "soft reset"):
-            if step == "soft reset":
-                self.prompt.clear()
-                self.write(b"\x04")
-                time.sleep(1)
-            self.prompt.clear()
-            end = time.time() + timeout
-            while not self.prompt.wait(0.5):
-                self.write(b"\x03")
-                if time.time() > end:
-                    return False
+        """Get a prompt, then soft reset from the raw REPL: a clean heap, no
+        leftover worker, and boot.py/main.py are skipped. (Interrupting a
+        running main.py instead leaves its asyncio tasks queued, and
+        MicroPython's asyncio.run() would resume them inside the soak.) Then
+        back to the friendly REPL and start the soak."""
+        end = time.time() + timeout
+        self.prompt.clear()
+        while not self.prompt.wait(0.5):
+            self.write(b"\x03")
+            if time.time() > end:
+                return False
+        self.write(b"\x01")          # raw REPL
+        time.sleep(0.5)
+        self.write(b"\x04")          # soft reset; stays in the raw REPL
+        time.sleep(1.5)
+        self.prompt.clear()
+        self.write(b"\x02")          # friendly REPL
+        while not self.prompt.wait(0.5):
+            if time.time() > end:
+                return False
+            self.write(b"\x02")
         self.write(b"import long_soak\r\n")
         return True
 
@@ -318,8 +326,14 @@ class Run:
         self.board.stop()
 
     def handle(self, t, text):
+        if text.startswith("SOAK-START ") or text.startswith("SOAK "):
+            try:
+                d = json.loads(text.split(" ", 1)[1])
+            except ValueError:
+                # A torn line (the host stalled or the USB buffer overflowed).
+                self.log.event("HOST", "unparseable line: %r" % text[:120], context=False)
+                return
         if text.startswith("SOAK-START "):
-            d = json.loads(text[11:])
             self.starts.append((t, d))
             self.boot = len(self.starts)
             self.last_soak = t
@@ -336,7 +350,6 @@ class Run:
             print("[%s] start #%d: %s, %s, ip=%s" % (stamp(t), self.boot, d["machine"],
                                                      d["threading"], d.get("ip")), flush=True)
         elif text.startswith("SOAK "):
-            d = json.loads(text[5:])
             if self.last_ticks is not None and d["ticks_ms"] < self.last_ticks and not self.down:
                 self.crash("ticks_ms went backwards (%d -> %d)" % (self.last_ticks, d["ticks_ms"]))
                 return

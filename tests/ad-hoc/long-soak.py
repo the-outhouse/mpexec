@@ -307,6 +307,10 @@ def lan_up():
 
 def main():
     ip = lan_up()
+    # MicroPython's asyncio.run() keeps any tasks left in the queue by an
+    # interrupted program (main.py's demo, say); a new loop drops them.
+    if sys.implementation.name == "micropython":
+        asyncio.new_event_loop()
     try:
         asyncio.run(Soak().run(ip))
     except KeyboardInterrupt:
