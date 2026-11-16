@@ -9,8 +9,11 @@ now have repros and fixes in `mpexec-parallel.patch`:
 - [unlocked heap growth in `gc_alloc()`](#start-up-crash-unlocked-heap-growth-2026-11-16),
   an upstream bug that only bites without the GIL.
 
-Next: run 2 (patched, 10 min smoke, then 1 h) on the fixed build. A Pico 2 ran
-`gc-race.py churn` overnight (results pending).
+Run 2 (fixed build, 10 min smoke then 1 h) was clean on 2026-11-16, with 4.9× stock's
+job rate. Echo throughput is 41% lower than stock's, though, and the heartbeat
+criteria fail on both builds ([results](#runs)). Next: settle those two criteria,
+then run 3 overnight. A Pico 2 is running `gc-race.py churn` overnight: clean at
+8 h (89K worker iterations).
 **Board:** Olimex ESP32-P4-DevKit (pre-rev3, Ethernet, no C6), spin-GC-lock build
 **Relates to:** [esp32-pinned-core.md](esp32-pinned-core.md) (step 3 of its
 suggested order), [esp32-gc-lock.md](esp32-gc-lock.md),
@@ -318,7 +321,33 @@ alone can't separate builds. The repro can.
 1. **Control: stock firmware, 1 h.** The harness must report 0 errors. Any
    error here is a harness bug. The run also gives the stock echo throughput
    and heartbeat numbers.
-2. **Patched: 10 min smoke, then 1 h.**
+   DONE 2026-11-16 (`20261116-175146-stock`): 0 errors, no events, 6,716 jobs
+   and 3 worker restarts. Echo ran at 352 KB/s with RTT p50/p99 52/160 ms.
+   The heartbeat worst was 234 ms, p99 50 ms, with 2,058 ticks over 50 ms.
+   The heap floor fell 1.9 %/h.
+   Flat-out echo saturates the loop even on stock, so the heartbeat limits
+   below are unreachable as written.
+2. **Patched: 10 min smoke, then 1 h.** DONE 2026-11-16 on the fixed build
+   (safepoints plus the `gc_alloc` fix). The smoke (`20261116-210206-run2-smoke`)
+   was clean. The 1 h run (`20261116-211221-run2-1h`) had 0 errors, no events,
+   33,090 jobs (4.9× stock) and 3 worker restarts.
+   The heap floor drifted -0.12 %/h (flat).
+   Echo ran at 208 KB/s, 41% below stock, with RTT p50/p99 84/182 ms and a
+   1.3 s max. The heartbeat worst was 265 ms, p99 50 ms, with 9,935 ticks over 50 ms.
+   Core pinning is ruled out (checked in the build's sdkconfig and IDF v5.5.2).
+   `emac_rx` (priority 15, `ETH_MAC_DEFAULT_CONFIG` leaves
+   `ETH_MAC_FLAG_PIN_TO_CORE` unset) and `tiT` (lwIP, priority 18,
+   `LWIP_TCPIP_TASK_AFFINITY_NO_AFFINITY`) are unpinned. Both preempt
+   `mp_task` (core 1) and the worker (core 0), which run at priority 1.
+   Suspects still to measure:
+   - Collector waits on safepoints. A collection from the loop waits until the
+     worker reaches a safepoint. A long C call, such as `sha256` over 64 KB or
+     a big bignum op, has no safepoint and isn't a safe region. The 1.3 s RTT
+     max fits this. Measure by adding a max-wait counter to
+     `mp_thread_gc_pause_others`.
+   - More collections. The worker allocates about 5× as fast, and every
+     collection pauses the loop.
+   - PSRAM/cache contention: both cores now run against the PSRAM heap at once.
 3. **Patched: overnight, ≥ 8 h.**
 4. **Afterwards:** the 15-reset loop again, plus a few soft resets while host
    traffic is flowing.
