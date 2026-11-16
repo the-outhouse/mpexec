@@ -2,7 +2,7 @@
 """Drive tests/ad-hoc/long-soak.py on a board: serial log, echo traffic,
 watchdogs and a summary. See docs/todos/esp32-long-soak.md.
 
-    python tests/ad-hoc/long-soak-host.py --hours 1 --expect timesliced --label stock
+    python tests/ad-hoc/long-soak-host.py --hours 1 --expect timesliced --label stock --elf none
     python tests/ad-hoc/long-soak-host.py --hours 8 --expect parallel --label nogil
     python tests/ad-hoc/long-soak-host.py --local --minutes 2      # test the harness on CPython
 
@@ -190,7 +190,7 @@ def copy_script(port):
                    check=True)
 
 
-def save_build_info(log):
+def save_build_info(log, elf):
     info = {}
     for key, cmd in (("repo_head", ["git", "-C", ROOT, "rev-parse", "HEAD"]),
                      ("repo_dirty", ["git", "-C", ROOT, "status", "--porcelain"]),
@@ -199,9 +199,10 @@ def save_build_info(log):
             info[key] = subprocess.run(cmd, capture_output=True, text=True).stdout.strip()
         except OSError:
             pass
-    if os.path.exists(ELF):
-        shutil.copy2(ELF, os.path.join(log.dir, "micropython.elf"))
-        info["elf_mtime"] = stamp(os.path.getmtime(ELF))
+    info["elf"] = elf
+    if elf != "none" and os.path.exists(elf):
+        shutil.copy2(elf, os.path.join(log.dir, "micropython.elf"))
+        info["elf_mtime"] = stamp(os.path.getmtime(elf))
     with open(os.path.join(log.dir, "build.json"), "w") as f:
         json.dump(info, f, indent=2)
 
@@ -565,6 +566,7 @@ def main():
     ap.add_argument("--no-copy", action="store_true", help="don't copy long-soak.py to the board first")
     ap.add_argument("--decode", action="store_true", help="addr2line crash addresses afterwards (podman)")
     ap.add_argument("--local", action="store_true", help="run the board script on CPython instead")
+    ap.add_argument("--elf", default=ELF, help="firmware elf to keep with the log, or 'none' (stock)")
     args = ap.parse_args()
     seconds = (args.hours or 0) * 3600 + (args.minutes or 0) * 60 or 3600
 
@@ -576,7 +578,7 @@ def main():
         args.hang_s = 20
         reconnect = (10, 20)
     else:
-        save_build_info(log)
+        save_build_info(log, args.elf)
         if not args.no_copy:
             copy_script(args.device)
         board = Serial(args.device, log, lines)
