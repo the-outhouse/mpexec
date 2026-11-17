@@ -52,6 +52,11 @@ All of it is opt-in. A build without the new variant behaves exactly as stock.
   area and the search after it now run with the GC lock held. Upstream they
   ran unlocked and then unlocked a lock they didn't hold, which let two threads
   take the same block (`tests/ad-hoc/grow-race.py`).
+- `mpthreadport.c`, `mpconfigport.h`, `modesp32.c`: `esp32.gc_stop_stats([reset])`
+  times each stop-the-world, per core that started the collection. "wait" is
+  until every other thread is at a safepoint, "stop" is until they resume. It
+  returns `((n, waits_over_10ms, wait_max_us, wait_sum_us, stop_max_us,
+  stop_sum_us), …)`, core 0 first. `long-soak.py` reports it each minute.
 - `boards/ESP32_GENERIC_P4/mpconfigvariant_PRE_REV3_MPEXEC.cmake`: the
   variant. It is pre-rev3 silicon (the Olimex ESP32-P4-DevKit is v1.3) with
   `MICROPY_PY_THREAD_GIL=0` and `MP_THREAD_COREID=0`. Its board name includes

@@ -351,6 +351,20 @@ alone can't separate builds. The repro can.
    - More collections. The worker allocates about 5× as fast, and every
      collection pauses the loop.
    - PSRAM/cache contention: both cores now run against the PSRAM heap at once.
+
+   **Measured 2026-11-17** (`20261117-090843-gcstops-1h`), using a stop-the-world
+   counter (`esp32.gc_stop_stats()`, reported in each `SOAK` line). In 1 h
+   there were 766 collections: 331 started by the worker and 435 by the loop.
+   - Waits on safepoints: max 2.3 ms, mean 0.2–0.3 ms, none over 10 ms.
+   - Stops (other thread parked until the mark is done): max 85 ms, mean
+     34–39 ms, 0.8 % of the time in all.
+   So the first two suspects are out. The collector never waits long for a
+   safepoint, and collections stop the loop less than 1 % of the time, yet the
+   loop had 15,958 heartbeat ticks over 50 ms late. That points at contention
+   (PSRAM/cache) or the loop's own load. The same run (0 errors) again had echo
+   at 196 KB/s.
+   It also had 2 NET timeouts, from single clients 35 s and 65 s after start,
+   with a 4.3 s RTT max. The host's dock didn't drop then. Not explained yet.
 3. **Patched: overnight, ≥ 8 h.** Started 2026-11-16 23:04 for 10 h
    (`20261116-230414-run3-overnight`). DONE 2026-11-17 09:04: 293,456
    jobs, 0 errors, no CRASH or HANG, 1 start and 39 worker restarts. Heap floor

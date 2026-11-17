@@ -58,6 +58,17 @@ def mem_free():
     return f() if f else None
 
 
+def gc_stops():
+    # Per core that started the collection: (n, wait_over_10ms, wait_max_us,
+    # wait_sum_us, stop_max_us, stop_sum_us), reset on each read. Only the
+    # mpexec parallel build has esp32.gc_stop_stats().
+    try:
+        import esp32
+        return [list(c) for c in esp32.gc_stop_stats(True)]
+    except (ImportError, AttributeError):
+        return None
+
+
 # ---- jobs (worker side). Each takes ints/bytes, returns an int or bytes. ----
 
 def job_churn(seed):
@@ -260,6 +271,7 @@ class Soak:
                 "conns_total": self.conns_total, "restarts": self.restarts,
                 "pending": self.ex.pending() if self.ex else None,
                 "mem_free": mem_free(),
+                "gc_stops": gc_stops(),
             }
             if self.reports % FLOOR_EVERY == 0:
                 gc.collect()

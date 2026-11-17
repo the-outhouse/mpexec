@@ -15,11 +15,57 @@ index 0000000..65f09ba
 +    MICROPY_PY_THREAD_GIL=0
 +    MP_THREAD_COREID=0
 +)
+diff --git a/ports/esp32/modesp32.c b/ports/esp32/modesp32.c
+index 7a4eb86..e9e2992 100644
+--- a/ports/esp32/modesp32.c
++++ b/ports/esp32/modesp32.c
+@@ -272,6 +272,31 @@ static mp_obj_t esp32_idf_heap_info(const mp_obj_t cap_in) {
+ }
+ static MP_DEFINE_CONST_FUN_OBJ_1(esp32_idf_heap_info_obj, esp32_idf_heap_info);
+ 
++#if MICROPY_PY_THREAD && !MICROPY_PY_THREAD_GIL
++// gc_stop_stats([reset]) -> per core that started the collection:
++// ((n, wait_over_10ms, wait_max_us, wait_sum_us, stop_max_us, stop_sum_us), ...)
++// wait = until every other thread was at a safepoint; stop = until resumed.
++static mp_obj_t esp32_gc_stop_stats(size_t n_args, const mp_obj_t *args) {
++    mp_obj_t cores[2];
++    mp_thread_gc_stop_stats_t snap[2];
++    mp_thread_gc_stop_stats_read(snap, n_args > 0 && mp_obj_is_true(args[0]));
++    for (int i = 0; i < 2; i++) {
++        mp_thread_gc_stop_stats_t *st = &snap[i];
++        mp_obj_t t[6] = {
++            mp_obj_new_int_from_uint(st->n),
++            mp_obj_new_int_from_uint(st->wait_over_10ms),
++            mp_obj_new_int_from_uint(st->wait_max_us),
++            mp_obj_new_int_from_ull(st->wait_sum_us),
++            mp_obj_new_int_from_uint(st->stop_max_us),
++            mp_obj_new_int_from_ull(st->stop_sum_us),
++        };
++        cores[i] = mp_obj_new_tuple(6, t);
++    }
++    return mp_obj_new_tuple(2, cores);
++}
++static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(esp32_gc_stop_stats_obj, 0, 1, esp32_gc_stop_stats);
++#endif
++
+ #if CONFIG_FREERTOS_USE_TRACE_FACILITY
+ static mp_obj_t esp32_idf_task_info(void) {
+     const size_t task_count_max = uxTaskGetNumberOfTasks();
+@@ -340,6 +365,9 @@ static const mp_rom_map_elem_t esp32_module_globals_table[] = {
+     { MP_ROM_QSTR(MP_QSTR_mcu_temperature), MP_ROM_PTR(&esp32_mcu_temperature_obj) },
+     #endif
+     { MP_ROM_QSTR(MP_QSTR_idf_heap_info), MP_ROM_PTR(&esp32_idf_heap_info_obj) },
++    #if MICROPY_PY_THREAD && !MICROPY_PY_THREAD_GIL
++    { MP_ROM_QSTR(MP_QSTR_gc_stop_stats), MP_ROM_PTR(&esp32_gc_stop_stats_obj) },
++    #endif
+     #if CONFIG_FREERTOS_USE_TRACE_FACILITY
+     { MP_ROM_QSTR(MP_QSTR_idf_task_info), MP_ROM_PTR(&esp32_idf_task_info_obj) },
+     #endif
 diff --git a/ports/esp32/mpconfigport.h b/ports/esp32/mpconfigport.h
-index 45d789f..e59d18d 100644
+index 45d789f..a18f373 100644
 --- a/ports/esp32/mpconfigport.h
 +++ b/ports/esp32/mpconfigport.h
-@@ -83,8 +83,18 @@
+@@ -83,8 +83,26 @@
  #define MICROPY_PY_TIME_TIME_TIME_NS        (1)
  #define MICROPY_PY_TIME_INCLUDEFILE         "ports/esp32/modtime.c"
  #define MICROPY_PY_THREAD                   (1)
@@ -32,6 +78,14 @@ index 45d789f..e59d18d 100644
 +// the collector stops them for the mark phase (see mpthreadport.c).
 +void mp_thread_gc_pause_others(void);
 +void mp_thread_gc_resume_others(void);
++#ifndef MP_THREAD_GC_STOP_STATS_T
++#define MP_THREAD_GC_STOP_STATS_T
++typedef struct {
++    uint32_t n, wait_over_10ms, wait_max_us, stop_max_us;
++    uint64_t wait_sum_us, stop_sum_us;
++} mp_thread_gc_stop_stats_t;
++void mp_thread_gc_stop_stats_read(mp_thread_gc_stop_stats_t *out, bool reset);
++#endif
 +#define MICROPY_GC_HOOK_COLLECT_START()     mp_thread_gc_pause_others()
 +#define MICROPY_GC_HOOK_MARK_DONE()         mp_thread_gc_resume_others()
 +#endif
@@ -39,18 +93,27 @@ index 45d789f..e59d18d 100644
  #define MICROPY_GC_SPLIT_HEAP               (1)
  #define MICROPY_GC_SPLIT_HEAP_AUTO          (1)
 diff --git a/ports/esp32/mpthreadport.c b/ports/esp32/mpthreadport.c
-index 67917e3..bbe7993 100644
+index 67917e3..afa2c3a 100644
 --- a/ports/esp32/mpthreadport.c
 +++ b/ports/esp32/mpthreadport.c
-@@ -34,6 +34,7 @@
+@@ -26,6 +26,7 @@
+  */
+ 
+ #include "stdio.h"
++#include <string.h>
+ 
+ #include "py/runtime.h"
+ #include "py/gc.h"
+@@ -34,6 +35,8 @@
  #include "mpthreadport.h"
  
  #include "esp_task.h"
 +#include "esp_cpu.h"
++#include "esp_timer.h"
  
  #if MICROPY_PY_THREAD
  
-@@ -41,6 +42,12 @@
+@@ -41,6 +44,12 @@
  #define MP_THREAD_DEFAULT_STACK_SIZE                    (MP_THREAD_MIN_STACK_SIZE + MICROPY_STACK_CHECK_MARGIN)
  #define MP_THREAD_PRIORITY                              (ESP_TASK_PRIO_MIN + 1)
  
@@ -63,7 +126,7 @@ index 67917e3..bbe7993 100644
  typedef enum {
      MP_THREAD_RUN_STATE_NEW,
      MP_THREAD_RUN_STATE_RUNNING,
-@@ -55,12 +62,23 @@ typedef struct _mp_thread_t {
+@@ -55,12 +64,23 @@ typedef struct _mp_thread_t {
      void *stack;            // pointer to the stack
      size_t stack_len;       // number of words in the stack
      struct _mp_thread_t *next;
@@ -87,7 +150,7 @@ index 67917e3..bbe7993 100644
  
  void mp_thread_init(void *stack, uint32_t stack_len) {
      mp_thread_set_state(&mp_state_ctx.thread);
-@@ -73,13 +91,146 @@ void mp_thread_init(void *stack, uint32_t stack_len) {
+@@ -73,13 +93,179 @@ void mp_thread_init(void *stack, uint32_t stack_len) {
      thread_entry0.next = NULL;
      thread = &thread_entry0;
      mp_thread_mutex_init(&thread_mutex);
@@ -195,8 +258,16 @@ index 67917e3..bbe7993 100644
 +    }
 +}
 +
++// Stop-the-world timing, per core that started the collection. Read with
++// esp32.gc_stop_stats(). Updated by the collector while it holds thread_mutex.
++static mp_thread_gc_stop_stats_t mp_thread_gc_stop_stats[2];
++static int64_t gc_stop_t0;
++static int gc_stop_core;
++
 +// MICROPY_GC_HOOK_COLLECT_START: the GC lock is held, nothing is marked yet.
 +void mp_thread_gc_pause_others(void) {
++    gc_stop_t0 = esp_timer_get_time();
++    gc_stop_core = esp_cpu_get_core_id() & 1;
 +    mp_thread_mutex_lock(&thread_mutex, 1);
 +    __atomic_store_n(&mp_thread_gc_stop_req, 1, __ATOMIC_SEQ_CST);
 +    TaskHandle_t self = xTaskGetCurrentTaskHandle();
@@ -207,6 +278,16 @@ index 67917e3..bbe7993 100644
 +        while (__atomic_load_n(&th->gc_state, __ATOMIC_SEQ_CST) == GC_TS_RUNNING) {
 +            taskYIELD(); // in case it's on this core, at the same priority
 +        }
++    }
++    mp_thread_gc_stop_stats_t *st = &mp_thread_gc_stop_stats[gc_stop_core];
++    uint32_t wait = (uint32_t)(esp_timer_get_time() - gc_stop_t0);
++    st->n++;
++    st->wait_sum_us += wait;
++    if (wait > st->wait_max_us) {
++        st->wait_max_us = wait;
++    }
++    if (wait >= 10000) {
++        st->wait_over_10ms++;
 +    }
 +}
 +
@@ -219,6 +300,21 @@ index 67917e3..bbe7993 100644
 +            && __atomic_load_n(&th->gc_state, __ATOMIC_SEQ_CST) == GC_TS_PARKED) {
 +            xSemaphoreGive(th->gc_sem);
 +        }
++    }
++    mp_thread_gc_stop_stats_t *st = &mp_thread_gc_stop_stats[gc_stop_core];
++    uint32_t stop = (uint32_t)(esp_timer_get_time() - gc_stop_t0);
++    st->stop_sum_us += stop;
++    if (stop > st->stop_max_us) {
++        st->stop_max_us = stop;
++    }
++    mp_thread_mutex_unlock(&thread_mutex);
++}
++
++void mp_thread_gc_stop_stats_read(mp_thread_gc_stop_stats_t *out, bool reset) {
++    mp_thread_mutex_lock(&thread_mutex, 1);
++    memcpy(out, mp_thread_gc_stop_stats, sizeof(mp_thread_gc_stop_stats));
++    if (reset) {
++        memset(mp_thread_gc_stop_stats, 0, sizeof(mp_thread_gc_stop_stats));
 +    }
 +    mp_thread_mutex_unlock(&thread_mutex);
 +}
@@ -234,7 +330,7 @@ index 67917e3..bbe7993 100644
      for (mp_thread_t *th = thread; th != NULL; th = th->next) {
          gc_collect_root((void **)&th, 1);
          gc_collect_root(&th->arg, 1); // probably not needed
-@@ -90,8 +241,15 @@ void mp_thread_gc_others(void) {
+@@ -90,8 +276,15 @@ void mp_thread_gc_others(void) {
              continue;
          }
          gc_collect_root(th->stack, th->stack_len);
@@ -250,7 +346,7 @@ index 67917e3..bbe7993 100644
  }
  
  mp_state_thread_t *mp_thread_get_state(void) {
-@@ -111,6 +269,12 @@ void mp_thread_start(void) {
+@@ -111,6 +304,12 @@ void mp_thread_start(void) {
      for (mp_thread_t *th = thread; th != NULL; th = th->next) {
          if (th->id == xTaskGetCurrentTaskHandle()) {
              th->run_state = MP_THREAD_RUN_STATE_RUNNING;
@@ -263,7 +359,7 @@ index 67917e3..bbe7993 100644
              break;
          }
      }
-@@ -124,6 +288,11 @@ static void freertos_entry(void *arg) {
+@@ -124,6 +323,11 @@ static void freertos_entry(void *arg) {
      if (ext_thread_entry) {
          ext_thread_entry(arg);
      }
@@ -275,7 +371,7 @@ index 67917e3..bbe7993 100644
  
      // Remove the thread from the linked-list of active threads.
      mp_thread_mutex_lock(&thread_mutex, 1);
-@@ -154,7 +323,7 @@ mp_uint_t mp_thread_create_ex(void *(*entry)(void *), void *arg, size_t *stack_s
+@@ -154,7 +358,7 @@ mp_uint_t mp_thread_create_ex(void *(*entry)(void *), void *arg, size_t *stack_s
      mp_thread_mutex_lock(&thread_mutex, 1);
  
      // create thread
@@ -284,7 +380,7 @@ index 67917e3..bbe7993 100644
      if (result != pdPASS) {
          mp_thread_mutex_unlock(&thread_mutex);
          mp_raise_msg(&mp_type_OSError, MP_ERROR_TEXT("can't create thread"));
-@@ -162,6 +331,9 @@ mp_uint_t mp_thread_create_ex(void *(*entry)(void *), void *arg, size_t *stack_s
+@@ -162,6 +366,9 @@ mp_uint_t mp_thread_create_ex(void *(*entry)(void *), void *arg, size_t *stack_s
  
      // add thread to linked list of all threads
      th->run_state = MP_THREAD_RUN_STATE_NEW;
@@ -294,7 +390,7 @@ index 67917e3..bbe7993 100644
      th->arg = arg;
      th->stack = pxTaskGetStackStart(th->id);
      th->stack_len = *stack_size / sizeof(uintptr_t);
-@@ -182,6 +354,9 @@ void mp_thread_finish(void) {
+@@ -182,6 +389,9 @@ void mp_thread_finish(void) {
      for (mp_thread_t *th = thread; th != NULL; th = th->next) {
          if (th->id == xTaskGetCurrentTaskHandle()) {
              th->run_state = MP_THREAD_RUN_STATE_FINISHED;
@@ -304,7 +400,7 @@ index 67917e3..bbe7993 100644
              break;
          }
      }
-@@ -196,6 +371,18 @@ void mp_thread_mutex_init(mp_thread_mutex_t *mutex) {
+@@ -196,6 +406,18 @@ void mp_thread_mutex_init(mp_thread_mutex_t *mutex) {
  }
  
  int mp_thread_mutex_lock(mp_thread_mutex_t *mutex, int wait) {
@@ -323,7 +419,7 @@ index 67917e3..bbe7993 100644
      return pdTRUE == xSemaphoreTake(mutex->handle, wait ? portMAX_DELAY : 0);
  }
  
-@@ -213,6 +400,17 @@ void mp_thread_deinit(void) {
+@@ -213,6 +435,17 @@ void mp_thread_deinit(void) {
      assert(thread_entry0.id == xTaskGetCurrentTaskHandle());
      assert(thread_entry0.next == NULL);
  
@@ -341,7 +437,7 @@ index 67917e3..bbe7993 100644
      // Delete all tasks except the main one.
      mp_thread_mutex_lock(&thread_mutex, 1);
      for (mp_thread_t *th = thread; th != NULL; th = th->next) {
-@@ -221,10 +419,67 @@ void mp_thread_deinit(void) {
+@@ -221,10 +454,67 @@ void mp_thread_deinit(void) {
          }
      }
      thread = &thread_entry0;

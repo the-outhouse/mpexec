@@ -447,7 +447,8 @@ def summarize(run, traffic, log):
     def hb(h):
         return hours.setdefault(h, {"done": {}, "errors": {}, "loop_errors": 0, "hist": [0] * HIST_BINS,
                                     "hb_worst": 0, "echo_bytes": 0, "minutes": 0,
-                                    "secs": 0, "restarts": 0})
+                                    "secs": 0, "restarts": 0,
+                                    "gc": [[0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0]]})
     prev = {}
     floors = []
     first_errors = []
@@ -465,6 +466,14 @@ def summarize(run, traffic, log):
         b["minutes"] += 1
         b["secs"] += d["up_s"] - (p["up_s"] if p else 0)
         b["restarts"] += d["restarts"] - (p["restarts"] if p else 0)
+        for core, st in enumerate(d.get("gc_stops") or []):
+            # (n, wait_over_10ms, wait_max_us, wait_sum_us, stop_max_us, stop_sum_us),
+            # reset on each report.
+            g = b["gc"][core]
+            for i in (0, 1, 3, 5):
+                g[i] += st[i]
+            for i in (2, 4):
+                g[i] = max(g[i], st[i])
         if d.get("floor") is not None:
             floors.append(((t - run.t0) / 3600, d["floor"]))
         for k in ("first_error", "first_loop_error"):
@@ -498,6 +507,12 @@ def summarize(run, traffic, log):
             "rtt_p50_ms": p50 / 10 if p50 is not None else None,
             "rtt_p99_ms": p99 / 10 if p99 is not None else None,
             "rtt_max_ms": round(tb["rtt_max"], 1),
+            "gc_stops": [{"n": g[0], "wait_over_10ms": g[1], "wait_max_ms": g[2] / 1000,
+                          "wait_mean_ms": round(g[3] / g[0] / 1000, 2) if g[0] else None,
+                          "stop_max_ms": g[4] / 1000,
+                          "stop_mean_ms": round(g[5] / g[0] / 1000, 2) if g[0] else None,
+                          "stopped_pct": round(100 * g[5] / 1e6 / secs, 1)}
+                         for g in b["gc"]],
         })
 
     total_done, total_err = {}, 0
@@ -549,6 +564,15 @@ def summarize(run, traffic, log):
             p["job_errors"] + p["loop_errors"], p["hb_worst_ms"], p["hb_p99_ms"],
             p["hb_over_10"], p["hb_over_20"], p["hb_over_50"], p["echo_host_kb_s"],
             p["rtt_p50_ms"], p["rtt_p99_ms"], p["rtt_max_ms"]))
+    if any(g["n"] for p in per_hour for g in p["gc_stops"]):
+        lines += ["", "gc stops by starting core (0 = worker, 1 = loop): n, waits >10 ms, "
+                  "wait max/mean ms, stop max/mean ms, % of time stopped"]
+        for p in per_hour:
+            lines.append("%4d  " % p["hour"] + "   ".join(
+                "c%d %6d %4d  %7.1f/%-5s  %7.1f/%-5s  %4s%%" % (
+                    c, g["n"], g["wait_over_10ms"], g["wait_max_ms"], g["wait_mean_ms"],
+                    g["stop_max_ms"], g["stop_mean_ms"], g["stopped_pct"])
+                for c, g in enumerate(p["gc_stops"])))
     lines += ["", "go/no-go %s" % ", ".join("%s=%s" % kv for kv in summary["go"].items())]
     text = "\n".join(lines)
     with open(os.path.join(log.dir, "summary.txt"), "w") as f:
