@@ -137,6 +137,74 @@ soft-reset `-5` shows up here too, as expected when the chip isn't reset.
 So mpexec's worker on core 1 runs fine beside a WIZnet socket on core 0. The
 limit is the firmware's networking with concurrent connections (above).
 
+**Where the 10 s comes from (2026-11-17).** The W6100 source is the
+`WIZnet-EVB-Pico-micropython` branch of WIZnet-ioNIC's
+`WIZnet-EVB-Pico-micropython` repo (driver `extmod/network_wiznet6k.c`, chip
+library in the `lib/wiznet6k` submodule, upstream ioLibrary_Driver). The board's
+1.27 build is older than that branch: there, a failed send prints `error %d`
+and leaves the netif up. The wait isn't in the driver. It's in
+`extmod/modlwip.c` `lwip_tcp_send()`: when `tcp_write()` returns `ERR_MEM` it
+retries 200 times with `mp_hal_delay_ms(50)` in between, 10 s in all, even on a
+non-blocking socket (its own comment says so). An asyncio `write`/`drain`
+therefore holds the whole loop for up to 10 s. rp2 uses the middle preset in
+`extmod/lwip-include/lwipopts_common.h`:
+- `MEM_SIZE` 8,000 bytes, the lwIP heap shared by every connection;
+- `TCP_SND_BUF` 6,400 bytes per connection;
+- `TCP_MSS` 800, `MEMP_NUM_TCP_SEG` 32;
+- writes are copied into that heap (`TCP_WRITE_FLAG_COPY`).
+So a few connections with several KB each in flight can use up the heap. The
+bare test over the laptop's own port (both boards power-cycled, no `-5` this
+time), 120 s per case:
+
+| clients × payload | result |
+|---|---|
+| 1 × 1–8 KB | clean, worst RTT 0.22 s, 100 KB/s |
+| 2 × 1–8 KB | clean, worst RTT 0.50 s, 77 KB/s each |
+| 3 × 1–8 KB | one 10.0 s loop stall, 1 client timed out |
+| 4 × 1–8 KB | 10.0 and 10.9 s stalls, 2 clients timed out, RTT worst 27.8 s |
+| 4 × 256 B | clean, worst RTT 0.05 s, loop worst 12 ms |
+| 3 × 2 KB | clean, worst RTT 0.24 s, 72 KB/s each, loop worst 29 ms |
+| 2 × 8 KB | clean, worst RTT 0.36 s, 108 KB/s each, loop worst 61 ms |
+| 4 × 1 KB | 3 of 4 clients couldn't connect (15 s timeout); the 4th ran clean |
+
+Having the echo server write in 512-byte chunks (with `drain()` after each)
+made it **worse**, which rules out "the heap is full of bytes":
+- 4 × 1–8 KB: 10.0 s and 20.0 s stalls (two retry loops back to back), all
+  clients timed out, about 5 KB/s each;
+- 3 × 1–8 KB: 20.0 s and 11.9 s stalls, and 2 of the 3 couldn't connect.
+
+What fits every case is the **segment count**. The settings (the first from
+`lwipopts_common.h`, the rest lwIP defaults that rp2 doesn't override):
+- `MEMP_NUM_TCP_SEG` = 32: queued TCP segments, shared by **all**
+  connections;
+- `TCP_SND_QUEUELEN` = 4 × 6400 / 800 = 32 per connection, so one connection
+  may take the whole pool;
+- `PBUF_POOL_SIZE` = 16 receive buffers;
+- `MEMP_NUM_TCP_PCB` = 5 connections, closing ones included.
+
+Every write takes at least one segment, and an 800-byte MSS splits larger ones.
+- 4 × 256 B and 3 × 2 KB stay well under 32 segments. 2 × 8 KB is about 22.
+- 3–4 connections with up to 8 KB each go over 32, and so do small chunks.
+
+Likely, from the code but not proven: once the loop sits in the retry loop,
+nothing reads the sockets. The other clients' data then fills all 16 receive
+buffers, so `wiznet6k_poll()`'s `pbuf_alloc` fails and incoming ACKs are
+dropped. No segment is ever freed until the 10 s run out. The connect
+failures fit the 5-connection limit, with earlier connections still closing
+(the close timeout is also 10 s).
+
+For the Outhouse Framework on this firmware:
+- keep to one or two busy TCP connections, and few writes in flight per
+  connection;
+- one large write is better than many small ones;
+- only a firmware rebuild with a bigger `MEMP_NUM_TCP_SEG`, `PBUF_POOL_SIZE`
+  and `MEMP_NUM_TCP_PCB` (or WIZnet's TCP offload stack instead of lwIP)
+  fixes it.
+
+`-5` is ioLibrary's `SOCKERR_SOCKMODE` (`sendto` checks `Sn_MR`): after a soft
+reset, socket 0 isn't in MACRAW mode when the first frame goes out, which
+fits the chip not being reset along with MicroPython.
+
 ## GC stall between cores (Pico 2 W, 2026-11-14)
 
 `tests/ad-hoc/gc-stall.py`: each core runs a tight loop for 1 s and records its

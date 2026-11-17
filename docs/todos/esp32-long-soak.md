@@ -10,11 +10,15 @@ now have repros and fixes in `mpexec-parallel.patch`:
   an upstream bug that only bites without the GIL.
 
 Run 2 (fixed build, 10 min smoke then 1 h) was clean on 2026-11-16, with 4.9× stock's
-job rate. Echo throughput is 41% lower than stock's, though, and the heartbeat
-criteria fail on both builds ([results](#runs)). Run 3 (10 h overnight) was clean
-on the board side: 0 errors, no crash or hang, heap flat. Its only events were
-host USB-dock drops. Next: measure the collector's safepoint waits (the echo
-gap), then settle the heartbeat and echo criteria. A Pico 2 ran `gc-race.py churn` for 12 h overnight, finishing
+job rate but 41% less echo throughput. Run 3 (10 h overnight) was clean on the
+board side: 0 errors, no crash or hang, heap flat. Its only events were host
+USB-dock drops. The echo gap turned out to be the test's own qstr job (a
+40,000-name pool makes every new string slow on both cores). With a
+2,000-name pool, the full mix beat stock on every number on 2026-11-17: 17× the
+jobs, 404 vs 352 KB/s echo, and 95 vs 2,058 heartbeat ticks over 50 ms
+([results](#runs)). Both builds still fail the heartbeat criteria, which
+flat-out echo makes unreachable. Next: settle those criteria, then an overnight
+run with the fixed pool. A Pico 2 ran `gc-race.py churn` for 12 h overnight, finishing
 2026-11-17 02:12: clean, with 132,884 worker iterations, 44.4M collections and
 0 errors (`soak-logs/20261116-pico2-gc-race-overnight.log`).
 **Board:** Olimex ESP32-P4-DevKit (pre-rev3, Ethernet, no C6), spin-GC-lock build
@@ -410,6 +414,29 @@ alone can't separate builds. The repro can.
    alone.
    The churn run's 2 NET incidents were dock drops again (11:07, 11:20). They
    happen in the daytime too.
+
+   **Full mix with the 2,000-name pool, 1 h, 2026-11-17**
+   (`20261117-170349-p4-fullmix-qstr2000-1h`). The host was on the laptop's
+   own Ethernet port, not the dock.
+
+   | | stock (run 1) | parallel, 40,000 pool (run 2) | parallel, 2,000 pool |
+   |---|---|---|---|
+   | jobs | 6,716 | 33,090 | 117,122 (6.6/s per kind) |
+   | echo KB/s | 352 | 208 | **404** |
+   | RTT p50/p99/max ms | 52/160/– | 84/182/1,300 | 50/100/259 |
+   | heartbeat worst / p99 ms | 234 / 50 | 265 / 50 | 104 / 37 |
+   | ticks > 50 ms | 2,058 | 9,935 | 95 |
+
+   It had 0 errors, no events, 1 start, 3 worker restarts, and a flat heap
+   floor (-0.08 %/h). There were 15,826 collections, 5,769 started by the
+   worker and 10,057 by the loop. The worker's stopped the loop 2.4 % of the
+   time and the loop's own took 4.6 %. Safepoint waits peaked at 2.6 ms, and
+   stops at 26 ms.
+   So with the qstr pool fixed, **the parallel build beats stock on every
+   number**: 17× the jobs, 15 % more echo, and fewer late heartbeat ticks.
+   It still fails the ≤ 25 ms heartbeat and no-tick-over-50 ms criteria.
+   Stock fails those too, by more, because flat-out echo saturates the loop
+   (step 1).
 3. **Patched: overnight, ≥ 8 h.** Started 2026-11-16 23:04 for 10 h
    (`20261116-230414-run3-overnight`). DONE 2026-11-17 09:04: 293,456
    jobs, 0 errors, no CRASH or HANG, 1 start and 39 worker restarts. Heap floor
