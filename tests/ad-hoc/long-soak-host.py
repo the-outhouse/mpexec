@@ -441,6 +441,27 @@ def slope(points):
     return sum((p[0] - mx) * (p[1] - my) for p in points) / den if den else None
 
 
+def host_usb_drops(since):
+    """Times the host's USB Ethernet adapter (r8152, in the dock) dropped off
+    the bus since `since` (epoch s), from the kernel journal; empty if it
+    can't be read. Only that driver: a board's own USB disconnect (a crash
+    reboot) must not excuse its NET events."""
+    try:
+        out = subprocess.run(
+            ["journalctl", "-k", "-o", "short-unix", "--no-pager",
+             "--since", "@%d" % int(since), "--grep", "r8152.*USB disconnect"],
+            capture_output=True, text=True, timeout=20).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    drops = []
+    for line in out.splitlines():
+        try:
+            drops.append(float(line.split()[0]))
+        except (ValueError, IndexError):
+            pass
+    return drops
+
+
 def summarize(run, traffic, log):
     t_end = time.time()
     hours = {}
@@ -481,8 +502,14 @@ def summarize(run, traffic, log):
                 first_errors.append(d[k])
         prev[boot] = d
 
+    # A NET event up to 30 s after the host's USB Ethernet adapter dropped
+    # off the bus (the dev laptop's USB-C dock does now and then) is the
+    # host's, not the board's: count it as NET_HOST.
+    drops = host_usb_drops(run.t0)
     events = {}
-    for _, kind, _ in log.events:
+    for t, kind, _ in log.events:
+        if kind == "NET" and any(0 <= t - d <= 30 for d in drops):
+            kind = "NET_HOST"
         events[kind] = events.get(kind, 0) + 1
     settled = [p for p in floors if p[0] >= 1] or floors
     s = slope(settled)
