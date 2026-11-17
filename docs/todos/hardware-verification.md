@@ -93,9 +93,49 @@ mem_free       : 456688
 With mpexec deployed, `probe()` gives `Capabilities(platform='rp2',
 threads=True, gil=False, cores=2, threading='parallel')`. The worker runs on
 core 1 and the loop on core 0, as on the Pico 2 W. `gc-race.py churn` ran
-clean for 10 min (see
+clean for 10 min, then for 12 h overnight: 132,884 worker iterations, 44.4M
+collections, 0 errors, finishing 2026-11-17 (see
 [esp32-long-soak.md](esp32-long-soak.md#first-crash-2026-11-16)). The W6100
-network bring-up is still to do.
+came up on 2026-11-17. `network.WIZNET6K()` with no arguments knows the
+board's SPI pins. `ipconfig(dhcp4=True)` gave an address in about 2 s, and
+the host pinged it at about 1 ms. `long-soak.py`'s `lan_up()` uses this. After
+a soft reset with the interface already active, the driver printed
+`wiznet6k_send_ethernet: fatal error -5` once, and DHCP still worked.
+Pulsing RSTn (GP20) before the constructor didn't stop it. A likelier cause
+is the first frame going out before the freshly reset chip's raw socket is
+open (-5 would be ioLibrary's `SOCKERR_SOCKMODE`); the driver then takes the
+netif down and back up.
+
+**Loop stalls under echo traffic (2026-11-17).** With 4 echo clients
+(`long-soak-host.py`, `pico2-smoke` and `pico2-nojobs` logs), the asyncio
+loop stalls for over 10 s every 20–60 s. Each time all 4 clients time out
+together, the heartbeat's worst is 10.4–10.7 s, and echo runs at about
+60–100 KB/s. The host's dock didn't drop. It happens with **no jobs**
+(`{"kinds": []}`, worker idle), so it isn't mpexec's worker. It looks like a
+C-level wait in the WIZnet driver or its lwIP glue on core 0. One bare asyncio
+echo attempt (no mpexec) left the board unresponsive. mpremote couldn't
+interrupt it and it stopped answering ping, so it needed a hard reset.
+
+After the reset, the bare test (asyncio echo server plus a 5 ms heartbeat,
+no mpexec or threads; host clients sending 1–8 KB payloads) reproduced it:
+- 1 client, 60 s: loop worst 1–13 ms, RTT worst 0.31 s, ~66 KB/s.
+- 4 concurrent clients, 120 s: three loop stalls of 10.1–10.8 s, many RTTs of
+  1–2 s, worst 21.5 s; 3 of 4 clients timed out; ~87 KB/s total.
+So it's the WIZnet 1.27 firmware's networking under concurrent connections,
+not mpexec. It also affects the Outhouse Framework on this board whether or
+not it uses mpexec. The ~10 s length suggests a driver timeout. The
+soft-reset `-5` shows up here too, as expected when the chip isn't reset.
+
+**mpexec soak with 1 client (2026-11-17,** `pico2-1c-smoke`, `pico2-1c-1h`;
+`long-soak-host.py --clients 1`, small-heap profile). The 10 min smoke and the
+1 h run were both clean.
+- 1 h: 37,410 checked jobs (2.1/s per kind), 0 errors, 3 worker restarts.
+- Heap floor flat: 343,680 → 342,816, -0.66 %/h.
+- Echo about 69 KB/s, RTT p50/p99 66/128 ms, max 568 ms.
+- Heartbeat worst 70 ms, p99 44 ms, 648 ticks over 50 ms.
+- 1 NET event, which was the host dock dropping (14:08:49).
+So mpexec's worker on core 1 runs fine beside a WIZnet socket on core 0. The
+limit is the firmware's networking with concurrent connections (above).
 
 ## GC stall between cores (Pico 2 W, 2026-11-14)
 
