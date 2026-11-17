@@ -12,8 +12,9 @@ now have repros and fixes in `mpexec-parallel.patch`:
 Run 2 (fixed build, 10 min smoke then 1 h) was clean on 2026-11-16, with 4.9× stock's
 job rate. Echo throughput is 41% lower than stock's, though, and the heartbeat
 criteria fail on both builds ([results](#runs)). Next: settle those two criteria,
-then run 3 overnight. A Pico 2 is running `gc-race.py churn` overnight: clean at
-8 h (89K worker iterations).
+then run 3 overnight. A Pico 2 ran `gc-race.py churn` for 12 h overnight, finishing
+2026-11-17 02:12: clean, with 132,884 worker iterations, 44.4M collections and
+0 errors (`soak-logs/20261116-pico2-gc-race-overnight.log`).
 **Board:** Olimex ESP32-P4-DevKit (pre-rev3, Ethernet, no C6), spin-GC-lock build
 **Relates to:** [esp32-pinned-core.md](esp32-pinned-core.md) (step 3 of its
 suggested order), [esp32-gc-lock.md](esp32-gc-lock.md),
