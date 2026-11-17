@@ -43,14 +43,24 @@ if "--fast" in getattr(sys, "argv", ()):   # CPython harness test: minutes, not 
 
 def opts():
     # Set by long-soak-host.py --board-opts before `import long_soak`.
+    # Read it as a bare name: MicroPython keeps names set on `builtins` in an
+    # override dict that getattr(builtins, ...) doesn't see.
     try:
-        import builtins
-        return getattr(builtins, "SOAK_OPTS", None) or {}
-    except ImportError:
+        return SOAK_OPTS or {}  # noqa: F821
+    except NameError:
         return {}
 
 
 OPTS = opts()
+
+# Small heaps (rp2: ~450 KB free) get smaller sizes: qstrs are never freed,
+# so the default pool alone would fill the heap. Recorded in SOAK-START.
+_free = gc.mem_free() if hasattr(gc, "mem_free") else None
+SMALL = OPTS.get("small", _free is not None and _free < 2 * 1024 * 1024)
+if SMALL:
+    LIVE_N = 250          # ~40 KB live set
+    QSTR_POOL = 2000      # ~30 KB of interned names once the pool is full
+    DIGEST_LEN = 8192
 
 
 def mem_free():
@@ -139,6 +149,9 @@ class Soak:
     def __init__(self):
         self.t0 = ticks_ms()
         self.jobs = make_jobs()
+        kinds = OPTS.get("kinds")      # e.g. ["churn"]; [] runs no jobs at all
+        if kinds is not None:
+            self.jobs = [j for j in self.jobs if j[0] in kinds]
         self.done = {j[0]: 0 for j in self.jobs}
         self.errors = {j[0]: 0 for j in self.jobs}
         self.first_error = None
@@ -303,12 +316,13 @@ class Soak:
             "ticks_ms": ticks_ms(), "threading": caps.threading, "cores": caps.cores,
             "platform": caps.platform, "machine": machine_name(), "ip": lan_ip,
             "port": PORT, "kinds": [j[0] for j in self.jobs], "floor": mem_free(),
-            "opts": OPTS}))
+            "opts": OPTS, "small": SMALL}))
         self.t0 = ticks_ms()
         if OPTS.get("gc_probe"):
             asyncio.create_task(self.gc_probe())
         self.running.set()
-        tasks = [asyncio.create_task(self.guard("slot", self.slot)) for _ in range(IN_FLIGHT)]
+        tasks = [asyncio.create_task(self.guard("slot", self.slot))
+                 for _ in range(IN_FLIGHT if self.jobs else 0)]
         for name in ("restarter", "heartbeat", "churn", "reporter"):
             tasks.append(asyncio.create_task(self.guard(name, getattr(self, name))))
         try:
@@ -326,12 +340,31 @@ def machine_name():
 
 
 def lan_up():
-    """The Olimex ESP32-P4-DevKit's Ethernet (IP101 PHY); see
-    docs/todos/hardware-verification.md. None when there is no LAN."""
+    """The board's Ethernet: the W6100-EVB-Pico2's W6100 or the Olimex
+    ESP32-P4-DevKit's IP101 PHY; see docs/todos/hardware-verification.md.
+    None when there is no LAN."""
     try:
         import network, machine, time
     except ImportError:
         return "127.0.0.1"
+    if hasattr(network, "WIZNET6K"):
+        # W6100-EVB-Pico2 (WIZnet 1.27 build): the default constructor knows
+        # the board's SPI pins. DHCP; docs/todos/hardware-verification.md.
+        # A soft reset doesn't reset the W6100, and the driver's first send
+        # then fails ("wiznet6k_send_ethernet: fatal error -5"), so pulse its
+        # RSTn (GP20) first.
+        rst = machine.Pin(20, machine.Pin.OUT, value=0)
+        time.sleep_ms(2)
+        rst.value(1)
+        time.sleep_ms(100)
+        nic = network.WIZNET6K()
+        nic.active(True)
+        nic.ipconfig(dhcp4=True)
+        for _ in range(100):
+            if nic.isconnected() and nic.ipconfig("addr4")[0] != "0.0.0.0":
+                return nic.ipconfig("addr4")[0]
+            time.sleep_ms(100)
+        return None
     if not hasattr(network, "LAN"):
         return None
     lan = network.LAN(mdc=machine.Pin(31), mdio=machine.Pin(52), power=machine.Pin(51),
