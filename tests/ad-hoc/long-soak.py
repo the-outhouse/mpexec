@@ -33,7 +33,10 @@ IN_FLIGHT = 2             # jobs kept outstanding, so the worker never waits on 
 HEARTBEAT_MS = 5
 HIST_BINS = 51            # lateness histogram, 1 ms bins; the last bin is >= 50 ms
 LIVE_N = 1000             # ~160 KB live set on the loop, replaced piece by piece
-QSTR_POOL = 40000         # distinct names the qstr job interns before it repeats
+QSTR_POOL = 2000          # distinct names the qstr job interns before it repeats.
+                          # Run-time qstr pools aren't sorted, so every lookup (and every
+                          # new str: mp_obj_new_str checks for an existing qstr) scans
+                          # all of them. A 40000 pool cut the P4's echo by more than half.
 QSTR_PER_JOB = 20
 DIGEST_LEN = 65536
 
@@ -59,7 +62,6 @@ _free = gc.mem_free() if hasattr(gc, "mem_free") else None
 SMALL = OPTS.get("small", _free is not None and _free < 2 * 1024 * 1024)
 if SMALL:
     LIVE_N = 250          # ~40 KB live set
-    QSTR_POOL = 2000      # ~30 KB of interned names once the pool is full
     DIGEST_LEN = 8192
 
 
@@ -350,13 +352,8 @@ def lan_up():
     if hasattr(network, "WIZNET6K"):
         # W6100-EVB-Pico2 (WIZnet 1.27 build): the default constructor knows
         # the board's SPI pins. DHCP; docs/todos/hardware-verification.md.
-        # A soft reset doesn't reset the W6100, and the driver's first send
-        # then fails ("wiznet6k_send_ethernet: fatal error -5"), so pulse its
-        # RSTn (GP20) first.
-        rst = machine.Pin(20, machine.Pin.OUT, value=0)
-        time.sleep_ms(2)
-        rst.value(1)
-        time.sleep_ms(100)
+        # After a soft reset the driver prints "wiznet6k_send_ethernet: fatal
+        # error -5" once; DHCP still works.
         nic = network.WIZNET6K()
         nic.active(True)
         nic.ipconfig(dhcp4=True)
