@@ -365,6 +365,51 @@ alone can't separate builds. The repro can.
    at 196 KB/s.
    It also had 2 NET timeouts, from single clients 35 s and 65 s after start,
    with a 4.3 s RTT max. The host's dock didn't drop then. Not explained yet.
+
+   **Job-kind A/B, 2026-11-17** (`kinds-*` logs, 15 min each, chosen with
+   `--board-opts '{"kinds": [...]}'`):
+
+   | jobs | build | jobs/s | echo KB/s | RTT p50/p99 ms | hb p99 ms | ticks >20 ms |
+   |---|---|---|---|---|---|---|
+   | none | parallel | – | 519 | 40/77 | 22 | 1,198 |
+   | none | stock | – | 485 | 49/82 | 23 | 1,596 |
+   | noalloc | parallel | 22.0 | 509 | 40/82 | 25 | 2,086 |
+   | noalloc | stock | 1.2 | 484 | 49/82 | 23 | 1,438 |
+   | churn | parallel | 43.4 | 426 | 50/95 | 31 | 4,144 |
+   | churn | stock | 24.9 | 326 | 60/119 | 42 | 9,129 |
+
+   With noalloc or churn alone, the parallel build matches or beats stock on
+   both throughput and echo. Pure compute on core 0 costs the loop nothing, so
+   this isn't CPU or cache contention. Heap churn costs some echo on both
+   builds, and less on parallel. So the full mix's echo deficit (196 vs 352 KB/s)
+   comes from `digest`, `bignum` or `qstr`. Candidates are the SHA peripheral's
+   lock or DMA, and the qstr lock.
+
+   Those three alone, parallel build, 15 min each:
+
+   | jobs | jobs/s | echo KB/s | RTT p50/p99 ms | ticks >50 ms |
+   |---|---|---|---|---|
+   | digest | 109.2 | 430 | 51/94 | 13 |
+   | bignum | 21.9 | 380 | 54/102 | 25 |
+   | qstr, 40000-name pool | 18.7 | 179 | 106/210 | 4,983 |
+   | qstr, 2000-name pool | 74.3 | 418 | 49/90 | 10 |
+
+   **The cause is the test's qstr pool, not parallelism.** Pools added at run
+   time aren't sorted, so `qstr_find_strn()` scans every entry
+   (`py/qstr.c`). `mp_obj_new_str()` calls it for every new string, to reuse an
+   existing qstr. With 40,000 names interned, which the parallel build reaches
+   within 2 minutes, every string either core makes pays for a 40,000-entry
+   scan. Stock interned too slowly to get there within its hour. With a
+   2,000-name pool, both cores interning flat out leave echo at 418 KB/s, so
+   the qstr lock isn't a bottleneck. `long-soak.py`'s default pool is now 2,000.
+   For mpexec users: a job that interns an unbounded set of names (for example
+   `getattr` with generated names, or keys built at run time) slows every
+   string on both cores, and the names are never freed.
+   With no jobs, the loop's own mark phases still take 3.9 % of the time:
+   3,579 collections in 15 min, about 9 ms each, from the echo and loop churn
+   alone.
+   The churn run's 2 NET incidents were dock drops again (11:07, 11:20). They
+   happen in the daytime too.
 3. **Patched: overnight, ≥ 8 h.** Started 2026-11-16 23:04 for 10 h
    (`20261116-230414-run3-overnight`). DONE 2026-11-17 09:04: 293,456
    jobs, 0 errors, no CRASH or HANG, 1 start and 39 worker restarts. Heap floor
@@ -379,8 +424,9 @@ alone can't separate builds. The repro can.
    (`usb 2-3: USB disconnect` in the kernel log, taking its r8152 Ethernet with
    it). The board kept running through each one, with its heartbeat worst at
    about 140 ms.
-   For the go/no-go, the harness should check the host kernel log, or the
-   link, and mark such events as host-side.
+   Since 2026-11-17 the harness's summary counts a NET event as `NET_HOST`
+   when it comes within 30 s of the dock's r8152 adapter dropping off USB
+   (from the kernel journal). `NET_HOST` events don't fail the go/no-go.
 4. **Afterwards:** the 15-reset loop again, plus a few soft resets while host
    traffic is flowing.
 
