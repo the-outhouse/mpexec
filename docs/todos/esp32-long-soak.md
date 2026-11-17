@@ -11,8 +11,10 @@ now have repros and fixes in `mpexec-parallel.patch`:
 
 Run 2 (fixed build, 10 min smoke then 1 h) was clean on 2026-11-16, with 4.9× stock's
 job rate. Echo throughput is 41% lower than stock's, though, and the heartbeat
-criteria fail on both builds ([results](#runs)). Next: settle those two criteria,
-then run 3 overnight. A Pico 2 ran `gc-race.py churn` for 12 h overnight, finishing
+criteria fail on both builds ([results](#runs)). Run 3 (10 h overnight) was clean
+on the board side: 0 errors, no crash or hang, heap flat. Its only events were
+host USB-dock drops. Next: measure the collector's safepoint waits (the echo
+gap), then settle the heartbeat and echo criteria. A Pico 2 ran `gc-race.py churn` for 12 h overnight, finishing
 2026-11-17 02:12: clean, with 132,884 worker iterations, 44.4M collections and
 0 errors (`soak-logs/20261116-pico2-gc-race-overnight.log`).
 **Board:** Olimex ESP32-P4-DevKit (pre-rev3, Ethernet, no C6), spin-GC-lock build
@@ -349,7 +351,22 @@ alone can't separate builds. The repro can.
    - More collections. The worker allocates about 5× as fast, and every
      collection pauses the loop.
    - PSRAM/cache contention: both cores now run against the PSRAM heap at once.
-3. **Patched: overnight, ≥ 8 h.**
+3. **Patched: overnight, ≥ 8 h.** Started 2026-11-16 23:04 for 10 h
+   (`20261116-230414-run3-overnight`). DONE 2026-11-17 09:04: 293,456
+   jobs, 0 errors, no CRASH or HANG, 1 start and 39 worker restarts. Heap floor
+   flat (+265 B/h). Throughput steady from hour 1 to the end: 1.6 jobs/s per
+   kind (1.9 in hour 0), echo about 185 KB/s, RTT p50/p99 101/196 ms.
+   The heartbeat worst per hour was 257–328 ms, p99 50 ms.
+   Passes everything except the heartbeat and echo-vs-stock criteria
+   (see the run 2 suspects) and the NET events below.
+   There were 28 NET events: 7 incidents of all 4 clients timing out together.
+   All seven are the host's fault: each one is 10 s (the client timeout) after
+   the host's Lenovo USB-C dock (its wired link to the switch) dropped off the USB bus and came back
+   (`usb 2-3: USB disconnect` in the kernel log, taking its r8152 Ethernet with
+   it). The board kept running through each one, with its heartbeat worst at
+   about 140 ms.
+   For the go/no-go, the harness should check the host kernel log, or the
+   link, and mark such events as host-side.
 4. **Afterwards:** the 15-reset loop again, plus a few soft resets while host
    traffic is flowing.
 
