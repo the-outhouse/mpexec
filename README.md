@@ -1,11 +1,11 @@
-# mpexec
+# Mpexec
 ## A Micropython Executor for The Outhouse Framework
+(The Outhouse Framework is PNoT for Peanuts)
 
-Mpexec will run work off the MicroPython asyncio loop, on the best lane the board has. Our objective is to hand off long-running
-processes e.g. cryptographic handshake that would otherwise block other tasks running concurrently. We noticed that the
-latest microcontrollers have additional cores but can we tap that resource in MicroPython?  
+Our objective here is to hand off long-running processes e.g. cryptographic handshake that would otherwise block other tasks from running concurrently. We noticed that the
+latest microcontrollers have additional cores but can we tap that resource in MicroPython? Mpexec will run work off the MicroPython asyncio loop, choosing the best lane the board has.
 
-asyncio is one loop on one core: any synchronous burst (crypto, parsing,
+Asyncio is one loop on one core: any synchronous burst (crypto, parsing,
 rendering) freezes every other task. mpexec probes what the firmware can really
 do and picks a backend:
 
@@ -80,7 +80,7 @@ Rules of thumb:
 ## Running
 
 ```shell
-pip install -r requirements.in              # mpremote, mpy-cross
+pip install -r requirements.txt             # mpremote, mpy-cross
 python src/main.py                          # desktop demo: loop lag per backend
 python tests/run_tests.py                   # unit tests (CPython)
 ./deploy.py                                 # copy src/ to the board
