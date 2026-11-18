@@ -23,14 +23,15 @@ become the record), or fold the useful background into `docs/notes/`.
 - [esp32-pinned-core.md](esp32-pinned-core.md) — custom esp32 firmware (worker
   pinned to the other core, GIL off) so Python runs on both cores. Running on
   an Olimex ESP32-P4-DevKit: 1.99× on allocation-free jobs, 1.91× on
-  allocating ones. **Next:** the hours-long soak. The `caps.py` marker is
-  still to do.
-- [esp32-long-soak.md](esp32-long-soak.md) — **next**: the go/no-go soak for
-  the no-GIL P4 build. Ethernet, the harness and the 1 h stock control are
-  done. The shakedown found two crashes, each with a repro and a fix in the
-  patch: the collector scanning a running core (fixed with cooperative
-  stop-the-world safepoints), and an upstream `gc_alloc()` bug where heap
-  growth runs unlocked. Next: run 2 on the fixed build.
+  allocating ones. **Go** (2026-11-18) as opt-in experimental firmware.
+  **Next:** the `caps.py` marker, then a soak on the P4 + C6 target board.
+- [esp32-long-soak.md](esp32-long-soak.md) — DONE 2026-11-18, **go**: the
+  go/no-go soak for the no-GIL P4 build. The shakedown found two crashes, each
+  with a repro and a fix in the patch: the collector scanning a running core
+  (fixed with cooperative stop-the-world safepoints), and an upstream
+  `gc_alloc()` bug where heap growth runs unlocked. On the fixed build it ran
+  about 22 h clean, with 20 resets under traffic. Against stock: about 17× the
+  jobs, more echo throughput, and about 1/20 the late heartbeat ticks.
 - [esp32-gc-lock.md](esp32-gc-lock.md) — DONE 2026-11-15: the no-GIL
   firmware's GC lock is now a spinning CAS lock like rp2's, replacing a
   FreeRTOS recursive mutex. Allocation dropped from 2–3× stock to ~1.1×.

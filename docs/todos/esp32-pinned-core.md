@@ -1,11 +1,12 @@
 # Custom esp32 firmware: Python on both cores
 
-**Status:** in progress: patched P4 firmware built and running on an Olimex
-ESP32-P4-DevKit (no C6) 2026-11-15, with Python parallel on both cores and a
-cheap GC lock (allocating jobs scale 1.91×). The hours-long soak and the
-`caps.py` marker are still to do (captured 2026-11-14;
-port facts checked against MicroPython master the same day). Target board:
-ESP32-P4 + C6 (decided 2026-11-15); d1mini is a curiosity.
+**Status:** go, as opt-in experimental firmware (2026-11-18, see
+[Decision](#decision-2026-11-18)). The patched P4 firmware has run on an Olimex
+ESP32-P4-DevKit (no C6) since 2026-11-15, with Python parallel on both cores
+and a cheap GC lock (allocating jobs scale 1.91×). It passed the long soak.
+Still to do: the `caps.py` marker, and a soak on the P4 + C6 target board
+(captured 2026-11-14; port facts checked against MicroPython master the same
+day). Target board: ESP32-P4 + C6 (decided 2026-11-15); d1mini is a curiosity.
 **Firmware:** [../../firmware/esp32-p4/](../../firmware/esp32-p4/README.md)
 **Background:** [../notes/esp32.md](../notes/esp32.md)
 **Relates to:** the Outhouse Framework's `docs/todos/freeze-tool.md` (it already builds
@@ -184,8 +185,49 @@ What it shows:
 
 Still to do:
 
-- **Next:** the real soak on the spin-lock build. Run it for hours, with
-  Ethernet traffic (this board has no C6), before calling it go. The plan is in
+- ~~The real soak on the spin-lock build.~~ DONE 2026-11-18, see below and
   [esp32-long-soak.md](esp32-long-soak.md).
-- The `caps.py` marker. The `mpexec parallel` board name is a candidate. Today
-  a GIL-off build that didn't repin would also read as `parallel`.
+- **Next:** the `caps.py` marker. The `mpexec parallel` board name is a
+  candidate. Today a GIL-off build that didn't repin would also read as
+  `parallel`.
+
+## Decision (2026-11-18)
+
+**Go, as an opt-in, experimental firmware.** On ESP32, mpexec supports two
+setups:
+- **Stock firmware (GIL):** supported as before. `caps.py` reports
+  `timesliced`. A long job can't freeze the loop, but there's no extra
+  throughput.
+- **The `mpexec parallel` P4 build:** supported. `caps.py` reports `parallel`,
+  as on rp2.
+
+Evidence, all on the Olimex P4 (Ethernet, no C6) with the full job mix and 4
+echo clients flat out ([esp32-long-soak.md](esp32-long-soak.md#runs)):
+- About 22 h clean on the fixed build: run 2 (1 h), run 3 (10 h), the 1 h
+  rerun and the 10 h overnight with the 2,000-name pool. In all, 0 errors, no
+  crash or hang, heap flat. Both crashes from the shakedown have repros and
+  fixes in the patch.
+- 20 resets with jobs and traffic running (15 soft, 5 hard), all clean.
+- Against stock under the same load: about 17× the job rate (6.6/s vs 0.4/s
+  per kind), echo 390–404 vs 352 KB/s, and about 100 vs 2,058 heartbeat
+  ticks over 50 ms per hour.
+- A collection never waited more than 3.1 ms for the other core to reach a
+  safepoint.
+
+Limits that go with it:
+- **You have to build your own firmware.** The patch is against v1.29.0 only
+  (`firmware/esp32-p4/build.sh`), and each MicroPython release needs a rebase.
+  The `gc_alloc()` fix in it is an upstream bug, worth offering upstream on its
+  own.
+- **Only the P4 without a C6 is tested.** The target P4 + C6 board needs its own
+  soak, with WiFi traffic through `esp_hosted`, before it's recommended there.
+  Other dual-core chips (ESP32, S3) are untested.
+- **Jobs stay bytes in, bytes out**, as on rp2 (`rp2-core1-hazards.md`).
+  `digest` jobs used the SHA hardware from core 0 for hours without trouble,
+  but that is one peripheral, not a rule.
+- **A job that interns an unbounded set of names slows every new string on
+  both cores** (run-time qstr pools are scanned linearly). Keep generated names
+  bounded.
+- The heartbeat limits in the soak plan (≤ 25 ms, nothing over 50 ms) can't
+  be met under flat-out echo on either build. Judge latency against stock under
+  the same load instead.

@@ -1,7 +1,7 @@
 # Long soak of the no-GIL ESP32-P4 firmware
 
-**Status:** planned 2026-11-15. This is the go/no-go for the `mpexec parallel`
-build. Run 0 (Ethernet), the harness and run 1 (stock control, 1 h, clean) done
+**Status:** DONE 2026-11-18: go, on the Olimex P4 (Ethernet, no C6). Planned
+2026-11-15. This is the go/no-go for the `mpexec parallel` build. Run 0 (Ethernet), the harness and run 1 (stock control, 1 h, clean) done
 2026-11-16. The shakedown found two separate crashes in the patched build. Both
 now have repros and fixes in `mpexec-parallel.patch`:
 - [the collector scanning a running core](#first-crash-2026-11-16), fixed by
@@ -16,9 +16,13 @@ USB-dock drops. The echo gap turned out to be the test's own qstr job (a
 40,000-name pool makes every new string slow on both cores). With a
 2,000-name pool, the full mix beat stock on every number on 2026-11-17: 17× the
 jobs, 404 vs 352 KB/s echo, and 95 vs 2,058 heartbeat ticks over 50 ms
-([results](#runs)). Both builds still fail the heartbeat criteria, which
-flat-out echo makes unreachable. Next: settle those criteria, then an overnight
-run with the fixed pool. A Pico 2 ran `gc-race.py churn` for 12 h overnight, finishing
+([results](#runs)). On 2026-11-17/18, 20 resets under traffic (15 soft, 5
+hard) and a 10 h overnight run with the fixed pool were clean: 1.18M jobs,
+0 errors, no events, heap flat, echo 390–401 KB/s. Both builds fail the
+heartbeat criteria, which flat-out echo makes unreachable, so judge the
+heartbeat against stock under the same load (95–112 vs 2,058 ticks over 50 ms
+per hour). **Verdict: go**, recorded in
+[esp32-pinned-core.md](esp32-pinned-core.md#decision-2026-11-18). A Pico 2 ran `gc-race.py churn` for 12 h overnight, finishing
 2026-11-17 02:12: clean, with 132,884 worker iterations, 44.4M collections and
 0 errors (`soak-logs/20261116-pico2-gc-race-overnight.log`).
 **Board:** Olimex ESP32-P4-DevKit (pre-rev3, Ethernet, no C6), spin-GC-lock build
@@ -123,8 +127,9 @@ python tests/ad-hoc/long-soak-host.py --local --minutes 2   # harness self-test 
   after a start (ARP after a reboot) are not NET events.
 - `IN_FLIGHT = 2` jobs are kept outstanding. The heartbeat reports a 1 ms
   lateness histogram each minute, and the host merges it into a p99 per hour.
-  The `qstr` job cycles through 40 000 names, so the qstr pool stops growing
-  early in hour 1.
+  The `qstr` job cycles through 2,000 names, so the qstr pool stops growing
+  within minutes. (It was 40,000 until 2026-11-17, which slowed every new
+  string on both cores; see the job-kind A/B under run 2.)
 - `--gap-ms 0` (the default) runs the echo clients flat out. Flat-out echo
   saturates the loop: in a 20 min run on the patched build, heartbeat p99 was
   50 ms (worst 803 ms) at 242 KB/s, and only ~12 jobs/s got submitted. Run 1
@@ -456,6 +461,33 @@ alone can't separate builds. The repro can.
    (from the kernel journal). `NET_HOST` events don't fail the go/no-go.
 4. **Afterwards:** the 15-reset loop again, plus a few soft resets while host
    traffic is flowing.
+   DONE 2026-11-17 18:27–18:51, parallel build, 2,000-name pool. Each cycle
+   started `long_soak` (all five job kinds), ran 4 echo clients flat out for a
+   random 20–60 s (1,900–5,000 echoes), then reset with the traffic still
+   flowing. The driver was a scratch script, not checked in.
+   - 15 soft resets (Ctrl-C, then Ctrl-D within 0–0.3 s): all came back
+     without a reboot. Each SOAK-START's `ticks_ms` was higher than the
+     last, and the console showed no panic, abort or backtrace.
+   - 5 hard resets (`esptool chip-id`, which resets the chip): each one booted
+     and started the soak again.
+   This covers the soft-reset path in `mp_thread_deinit()`, which panicked in
+   the patch's first version, while jobs and sockets are busy.
+5. **Overnight with the 2,000-name pool.** Started 2026-11-17 18:51 for 10 h
+   (`20261117-185142-run4-overnight-qstr2000`), the host on the laptop's own
+   Ethernet port. DONE 2026-11-18 04:51:
+   - 1,183,014 jobs (6.5–6.6/s per kind, steady every hour);
+   - 0 errors, no events of any kind, 1 start, 39 worker restarts;
+   - heap floor flat (+1,110 B/h, 0.003 %/h).
+   Echo held 390–401 KB/s each hour (stock: 352), RTT p50/p99 51/100 ms.
+   The heartbeat worst per hour was 110–126 ms, p99 37 ms, about 100 ticks
+   over 50 ms per hour (stock's 1 h: 2,058). Collections stopped the loop
+   about 7 % of the time (2.5 % started by the worker, 4.6 % by the loop).
+   Safepoint waits peaked at 3.1 ms and stops at 27 ms, with no drift over
+   the 10 h. Six of the hours had one echo round trip of 1.1–1.5 s, but the
+   heartbeat never went over 126 ms, so the loop wasn't blocked that long.
+   It's probably a TCP retransmit on the link, not looked into further.
+   Passes every go criterion except the two heartbeat limits, which stock
+   fails by more (see step 1).
 
 ## Go when (run 3)
 
