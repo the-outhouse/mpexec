@@ -11,6 +11,16 @@ firmware/esp32-p4/build.sh     # podman + espressif/idf:v5.5.2, ~10 min cold
 esptool --port /dev/ttyACM0 --baud 460800 write-flash 0x2000 firmware/esp32-p4/build/firmware.bin
 ```
 
+The same patch also builds for the classic dual-core ESP32 (tested on a D1
+mini ESP32, ESP32-D0WD-V3, 2026-11-18). There core 0 also runs the WiFi
+stack, so it is the worst case, not the target:
+
+```shell
+BOARD=ESP32_GENERIC VARIANT=MPEXEC firmware/esp32-p4/build.sh
+esptool --port /dev/ttyUSB0 erase-flash      # first time only: wipes the filesystem
+esptool --port /dev/ttyUSB0 --baud 460800 write-flash 0x1000 firmware/esp32-p4/build/firmware-ESP32_GENERIC-MPEXEC.bin
+```
+
 Flashing at 0x2000 without an erase keeps the filesystem, including a
 deployed `/lib/mpexec`. To go back to stock, flash
 `stock/ESP32_GENERIC_P4-PRE_REV3-20260824-v1.29.0.bin` (from
@@ -48,6 +58,13 @@ All of it is opt-in. A build without the new variant behaves exactly as stock.
   `s0`–`s11` on EXIT) and `MP_THREAD_GC_SAFEPOINT()`, which the VM calls at its
   periodic check. The collector waits until every other thread is parked or
   in such a safe region. Interrupts stay on.
+  On Xtensa (classic ESP32, S3) a caller's registers can still sit in the
+  register windows instead of on the stack. So `gc_helper_get_regs_and_sp()`
+  (RISC-V gets it from `gchelper_rv32i.s`) calls the HAL's
+  `xthal_window_spill()` from a `noinline` function, which puts them on the
+  stack, where the whole-stack scan finds them. (Nesting calls the way
+  `gc_collect_inner()` does isn't reliable: GCC inlined and folded the
+  recursion down to three real calls.)
 - `py/gc.c` `gc_alloc()`: with `MICROPY_GC_SPLIT_HEAP_AUTO`, adding a heap
   area and the search after it now run with the GC lock held. Upstream they
   ran unlocked and then unlocked a lock they didn't hold, which let two threads
@@ -61,8 +78,10 @@ All of it is opt-in. A build without the new variant behaves exactly as stock.
   variant. It is pre-rev3 silicon (the Olimex ESP32-P4-DevKit is v1.3) with
   `MICROPY_PY_THREAD_GIL=0` and `MP_THREAD_COREID=0`. Its board name includes
   `mpexec parallel`, so `os.uname().machine` shows which build is on the
-  board. A rev-3 variant would be the same file with `sdkconfig.p4_pre_rev3`
-  left out.
+  board. That name is the marker `caps.py` checks to report `parallel`. A
+  rev-3 variant would be the same file with `sdkconfig.p4_pre_rev3` left out.
+- `boards/ESP32_GENERIC/mpconfigvariant_MPEXEC.cmake`: the same for the
+  classic ESP32, with board name `Generic ESP32 module, mpexec parallel`.
 
 The IDLE-task watchdog is not a problem: stock `sdkconfig.base` already sets
 `CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0=n`.
