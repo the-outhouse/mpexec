@@ -30,7 +30,8 @@ N_KEYS = 24
 THRESHOLD = 32 * 1024   # churn mode: auto-collect every 32 KB allocated
 
 
-def main(mode="rehash", seconds=120):
+def main(mode="rehash", seconds=120, live_n=1000):
+    # live_n: churn mode's live set (~180 KB at 1000; use 250 on a ~160 KB heap).
     def build_rehash(seed, n):
         d = {}
         for i in range(n):
@@ -91,7 +92,7 @@ def main(mode="rehash", seconds=120):
         stats["done"] = True
 
     print("gc-race mode=%s seconds=%d" % (mode, seconds))
-    live = [bytearray(64 + (i * 37) % 192) for i in range(1000)] if mode == "churn" else None
+    live = [bytearray(64 + (i * 37) % 192) for i in range(live_n)] if mode == "churn" else None
     if mode == "churn":
         gc.threshold(THRESHOLD)
     _thread.start_new_thread(worker, (build, check, stop, stats))
@@ -101,7 +102,7 @@ def main(mode="rehash", seconds=120):
         while time.ticks_diff(time.ticks_ms(), t0) < seconds * 1000 and not stats["done"]:
             if mode == "churn":
                 for _ in range(20):
-                    live[(collects * 7919) % 1000] = bytearray(64 + collects % 192)
+                    live[(collects * 7919) % live_n] = bytearray(64 + collects % 192)
                     junk = {"a": [collects, str(collects)], "b": "x" * (collects % 50)}
                     collects += 1   # here: loop iterations, not collections
             else:

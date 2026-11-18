@@ -100,8 +100,11 @@ board config must keep the marker in the board name
    the C6, for hours.
    This is the real go/no-go.
 4. Only then add the firmware marker to `caps.py`. (DONE 2026-11-18.)
-5. Optionally, repeat on the d1mini to see what sharing core 0 with the radio
-   costs.
+5. ~~Optionally, repeat on the d1mini to see what sharing core 0 with the radio
+   costs.~~ DONE 2026-11-18. The patch builds for the classic ESP32 (it needed an
+   Xtensa register-window spill for the GC). `gc-race churn` is clean, and the
+   1 h common soak gives 11× stock's jobs with 0 errors. Echo is 22 % lower.
+   [../boards/README.md](../boards/README.md).
 
 ## Results on the Olimex ESP32-P4-DevKit (2026-11-15)
 

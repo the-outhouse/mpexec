@@ -5,6 +5,8 @@ watchdogs and a summary. See docs/todos/esp32-long-soak.md.
     python tests/ad-hoc/long-soak-host.py --hours 1 --expect timesliced --label stock --elf none
     systemd-inhibit --what=sleep:idle python tests/ad-hoc/long-soak-host.py --hours 8 --expect parallel --label nogil
     python tests/ad-hoc/long-soak-host.py --local --minutes 2      # test the harness on CPython
+    python tests/ad-hoc/long-soak-host.py -d /dev/ttyUSB0 --hours 1 --profile common --label d1mini-stock --elf none
+                                    # the same load on every board, to compare them
 
 Ctrl-C ends the run early and still writes the summary. Logs go to
 tests/ad-hoc/soak-logs/<start>-<label>/: serial.log (every raw line, with a
@@ -46,6 +48,14 @@ CRASH_RE = re.compile(r"Guru Meditation|^rst:|ESP-ROM:|abort\(\) was called|Back
 ADDR_RE = re.compile(r"0x4[0-9a-fA-F]{7}")
 RTT_BINS = 20000     # 0.1 ms bins, the last one is >= 2 s
 HIST_BINS = 51       # must match long-soak.py
+
+# Loads. "default" sizes the board side by its free heap (full, SMALL or TINY in
+# long-soak.py), so numbers from boards of different sizes don't compare.
+# "common" forces long-soak.py's TINY sizes everywhere, with light echo traffic.
+PROFILES = {
+    "default": {"clients": 4, "payload": (1024, 8192), "board_opts": {}},
+    "common": {"clients": 2, "payload": (128, 1024), "board_opts": {"tiny": True}},
+}
 GRACE_S = 15         # after a (re)start, echo failures aren't NET events yet
 
 
@@ -139,6 +149,7 @@ class Serial:
             pass   # the reader thread is reopening the port
 
     opts = None
+    module = "long_soak"     # the board script to import
 
     def launch(self, timeout=60):
         """Get a prompt, then soft reset from the raw REPL: a clean heap, no
@@ -166,7 +177,7 @@ class Serial:
             self.write(("import builtins, json; builtins.SOAK_OPTS = json.loads(%r)\r\n"
                         % self.opts).encode())
             time.sleep(0.3)
-        self.write(b"import long_soak\r\n")
+        self.write(b"import %s\r\n" % self.module.encode())
         return True
 
     def stop(self):
@@ -224,8 +235,9 @@ def save_build_info(log, elf):
 # ---------------------------------------------------------------- echo traffic
 
 class Traffic:
-    def __init__(self, log, n, reconnect_s, gap_ms):
+    def __init__(self, log, n, reconnect_s, gap_ms, payload=(1024, 8192)):
         self.log = log
+        self.payload = payload
         self.n = n
         self.reconnect_s = reconnect_s
         self.gap = gap_ms / 1000
@@ -260,7 +272,7 @@ class Traffic:
                 sock.settimeout(10)
                 until = time.time() + rnd.uniform(*self.reconnect_s)
                 while time.time() < until and self.up.is_set() and not self.stop.is_set():
-                    body = rnd.randbytes(rnd.randint(1024, 8192) - 12)
+                    body = rnd.randbytes(rnd.randint(*self.payload) - 12)
                     head = struct.pack("<II", seq, len(body))
                     msg = head + body + struct.pack("<I", zlib.crc32(head + body))
                     t = time.perf_counter()
@@ -631,7 +643,12 @@ def main():
     ap.add_argument("--expect", choices=("parallel", "timesliced"),
                     help="the threading probe() must report (a CONFIG event otherwise)")
     ap.add_argument("--label", default="")
-    ap.add_argument("--clients", type=int, default=4)
+    ap.add_argument("--profile", choices=sorted(PROFILES), default="default",
+                    help="'common': the same load on every board, sized for the smallest "
+                         "(a d1mini: ~100 KB free); use it to compare boards")
+    ap.add_argument("--clients", type=int, help="echo clients (profile default)")
+    ap.add_argument("--payload", type=int, nargs=2, metavar=("LO", "HI"),
+                    help="echo message size range in bytes (profile default)")
     ap.add_argument("--gap-ms", type=float, default=0, help="pause between echoes per client (0: flat out)")
     ap.add_argument("--no-copy", action="store_true", help="don't copy long-soak.py to the board first")
     ap.add_argument("--decode", action="store_true", help="addr2line crash addresses afterwards (podman)")
@@ -639,6 +656,12 @@ def main():
     ap.add_argument("--board-opts", help="JSON options for long-soak.py, e.g. '{\"precollect\": false}'")
     ap.add_argument("--elf", default=ELF, help="firmware elf to keep with the log, or 'none' (stock)")
     args = ap.parse_args()
+    prof = PROFILES[args.profile]
+    args.clients = args.clients or prof["clients"]
+    args.payload = args.payload or prof["payload"]
+    opts = dict(prof["board_opts"])
+    opts.update(json.loads(args.board_opts) if args.board_opts else {})
+    args.board_opts = json.dumps(opts) if opts else None
     seconds = (args.hours or 0) * 3600 + (args.minutes or 0) * 60 or 3600
 
     name = time.strftime("%Y%m%d-%H%M%S") + ("-" + args.label if args.label else "")
@@ -657,7 +680,7 @@ def main():
         args.hang_s = 180
         reconnect = (120, 300)
     board.lines = lines
-    traffic = Traffic(log, args.clients, reconnect, args.gap_ms)
+    traffic = Traffic(log, args.clients, reconnect, args.gap_ms, tuple(args.payload))
     traffic.start()
     run = Run(args, log, board, traffic)
     print("soak for %.2f h, logging to %s" % (seconds / 3600, log.dir), flush=True)

@@ -39,6 +39,8 @@ QSTR_POOL = 2000          # distinct names the qstr job interns before it repeat
                           # all of them. A 40000 pool cut the P4's echo by more than half.
 QSTR_PER_JOB = 20
 DIGEST_LEN = 65536
+CHURN_N = 200             # dict entries per churn job
+ECHO_READ = 4096
 
 if "--fast" in getattr(sys, "argv", ()):   # CPython harness test: minutes, not hours
     REPORT_MS, RESTART_MS = 5000, 12000
@@ -63,6 +65,16 @@ SMALL = OPTS.get("small", _free is not None and _free < 2 * 1024 * 1024)
 if SMALL:
     LIVE_N = 250          # ~40 KB live set
     DIGEST_LEN = 8192
+# Tiny heaps: an ESP32 without PSRAM has ~100 KB free once WiFi is up (the
+# d1mini). The same jobs and loop load, scaled down; the host should send small
+# echo payloads too (long-soak-host.py --payload 128 1024).
+TINY = OPTS.get("tiny", _free is not None and _free < 200 * 1024)
+if TINY:
+    LIVE_N = 60           # ~10 KB live set
+    DIGEST_LEN = 2048
+    QSTR_POOL = 300
+    CHURN_N = 50
+    ECHO_READ = 1024
 
 
 def mem_free():
@@ -85,7 +97,7 @@ def gc_stops():
 
 def job_churn(seed):
     d = {}
-    for i in range(200):
+    for i in range(CHURN_N):
         d["k%d_%d" % (seed, i)] = [i, bytes(16 + i % 32), str(i * seed)]
     s = 0
     for k, v in d.items():
@@ -256,7 +268,7 @@ class Soak:
         self.conns_total += 1
         try:
             while True:
-                data = await reader.read(4096)
+                data = await reader.read(ECHO_READ)
                 if not data:
                     break
                 writer.write(data)
@@ -318,7 +330,7 @@ class Soak:
             "ticks_ms": ticks_ms(), "threading": caps.threading, "cores": caps.cores,
             "platform": caps.platform, "machine": machine_name(), "ip": lan_ip,
             "port": PORT, "kinds": [j[0] for j in self.jobs], "floor": mem_free(),
-            "opts": OPTS, "small": SMALL}))
+            "opts": OPTS, "small": SMALL, "tiny": TINY}))
         self.t0 = ticks_ms()
         if OPTS.get("gc_probe"):
             asyncio.create_task(self.gc_probe())
@@ -341,14 +353,44 @@ def machine_name():
         return sys.platform
 
 
+def wifi_up(network, time):
+    """WiFi, when the board has a /wifi.json ({"ssid": ..., "key": ...}).
+    The host copies it there from ~/.config/mpexec/wifi.json (never the repo).
+    Returns the address, None when it didn't connect, or False when there is
+    no /wifi.json."""
+    try:
+        with open("/wifi.json") as f:
+            cfg = json.load(f)
+    except OSError:
+        return False
+    wlan = network.WLAN(network.STA_IF)
+    wlan.active(True)
+    if not wlan.isconnected():
+        wlan.connect(cfg["ssid"], cfg["key"])
+    for _ in range(300):
+        if wlan.isconnected() and wlan.ipconfig("addr4")[0] != "0.0.0.0":
+            # Power save adds tens of ms of latency to every packet.
+            try:
+                wlan.config(pm=wlan.PM_NONE)
+            except (AttributeError, ValueError):
+                pass
+            return wlan.ipconfig("addr4")[0]
+        time.sleep_ms(100)
+    return None
+
+
 def lan_up():
-    """The board's Ethernet: the W6100-EVB-Pico2's W6100 or the Olimex
-    ESP32-P4-DevKit's IP101 PHY; see docs/todos/hardware-verification.md.
-    None when there is no LAN."""
+    """The board's network: WiFi when /wifi.json exists, else Ethernet (the
+    W6100-EVB-Pico2's W6100 or the Olimex ESP32-P4-DevKit's IP101 PHY; see
+    docs/todos/hardware-verification.md). None when there is none."""
     try:
         import network, machine, time
     except ImportError:
         return "127.0.0.1"
+    if hasattr(network, "WLAN"):
+        ip = wifi_up(network, time)
+        if ip is not False:
+            return ip
     if hasattr(network, "WIZNET6K"):
         # W6100-EVB-Pico2 (WIZnet 1.27 build): the default constructor knows
         # the board's SPI pins. DHCP; docs/todos/hardware-verification.md.
