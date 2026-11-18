@@ -288,8 +288,8 @@ class Node:
 
                 def read():
                     return round((raw() - 32) / 1.8, 1)
-        except ImportError:
-            pass
+        except (ImportError, AttributeError):
+            read = None                              # no on-chip sensor: a fixed reading
         due = ticks_ms() + TEMP_MS
         while True:
             await asyncio.sleep_ms(TEMP_MS)
@@ -346,28 +346,39 @@ def machine_name():
     return os.uname().machine
 
 
-def wifi_up():
-    """WiFi from /wifi.json ({"ssid": ..., "key": ...}), as in long-soak.py."""
-    import network, time
-    with open("/wifi.json") as f:
-        cfg = json.load(f)
-    wlan = network.WLAN(network.STA_IF)
-    wlan.active(True)
-    if not wlan.isconnected():
-        wlan.connect(cfg["ssid"], cfg["key"])
+def lan_up():
+    """WiFi when /wifi.json ({"ssid": ..., "key": ...}) exists, else the
+    Olimex ESP32-P4-DevKit's Ethernet. The same as long-soak.py's lan_up()
+    for these two, which can't be imported: importing long_soak runs the soak."""
+    import network, machine, time
+    try:
+        with open("/wifi.json") as f:
+            cfg = json.load(f)
+    except OSError:
+        cfg = None
+    if cfg and hasattr(network, "WLAN"):
+        nic = network.WLAN(network.STA_IF)
+        nic.active(True)
+        if not nic.isconnected():
+            nic.connect(cfg["ssid"], cfg["key"])
+    else:
+        nic = network.LAN(mdc=machine.Pin(31), mdio=machine.Pin(52), power=machine.Pin(51),
+                          phy_type=network.PHY_IP101, phy_addr=1,
+                          ref_clk=machine.Pin(50), ref_clk_mode=machine.Pin.IN)
+        nic.active(True)
     for _ in range(300):
-        if wlan.isconnected() and wlan.ipconfig("addr4")[0] != "0.0.0.0":
+        if nic.isconnected() and nic.ipconfig("addr4")[0] != "0.0.0.0":
             try:
-                wlan.config(pm=wlan.PM_NONE)
+                nic.config(pm=nic.PM_NONE)       # WiFi power save adds tens of ms per packet
             except (AttributeError, ValueError):
                 pass
-            return wlan.ipconfig("addr4")[0]
+            return nic.ipconfig("addr4")[0]
         time.sleep_ms(100)
     return None
 
 
 def main():
-    ip = wifi_up()
+    ip = lan_up()
     with open("/node.json") as f:
         cfg = json.load(f)
     asyncio.new_event_loop()

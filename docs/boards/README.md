@@ -96,6 +96,66 @@ What it shows, stock against patched, under the same load:
 For a node whose loop must stay quick, keep the jobs' allocation low. An
 allocation-free job causes no collections, so it barely touches the loop.
 
+## Parallel usage: a sensor node joining the bus
+
+The realistic case, from `tests/ad-hoc/sensor-node.py`: a node polls a touch
+pad every 20 ms as a switch, reads its temperature every second, and puts both
+on the Outhouse bus. It joins the bus, and accepts busmon peers, with the
+Outhouse Framework's own handshake: an Ed25519 verify of the peer's cert, then
+an X25519 key exchange, both in pure Python (its `lib/crypto/`, compiled to
+`.mpy`). The host (`sensor-node-host.py`) plays the hub and two busmon peers,
+with throwaway test keys. The hub drops the node's link every 30 s and a busmon
+dials in every 20 s, so the node does about 6 handshakes a minute while it
+answers a hub command every 2 s. The crypto runs either **blocking** on the
+loop, as the Outhouse Framework does today, or on an mpexec **worker**. Each
+run is 12 minutes. All runs on 2026-11-18, logs `soak-logs/20261118-*-node-*`.
+
+| ESP32-P4 (~70 handshakes per run) | patched, worker | stock, worker | patched, blocking | stock, blocking |
+|---|---|---|---|---|
+| Crypto per handshake | 970 ms | 1,044 ms | 897 ms | 845 ms |
+| Touch poll late, worst | **91 ms** | 130 ms | 1,244 ms | 1,189 ms |
+| Touch polls > 40 ms late | **33** | 273 | 103 | 103 |
+| Heartbeat (5 ms) p99 | **13 ms** | 28 ms | 15 ms | 11 ms |
+| Longest gap between temperature readings (1 s nominal) | 1.33 s | 1.33 s | 2.15 s | 2.15 s |
+| Hub commands lost | 0 | 0 | 1 | 2 |
+
+| D1 mini (~66 handshakes per run) | patched, worker | stock, worker | patched, blocking | stock, blocking |
+|---|---|---|---|---|
+| Crypto per handshake | 2,835 ms | 2,870 ms | 2,194 ms | 2,159 ms |
+| Touch poll late, worst | **117 ms** | 277 ms | 2,461 ms | 2,457 ms |
+| Touch polls > 40 ms late | **45** | 1,192 | 137 | 102 |
+| Heartbeat (5 ms) p99 | **18 ms** | 50 ms | 17 ms | 17 ms |
+| Longest gap between temperature readings (1 s nominal) | 1.35 s | 1.46 s | 3.37 s | 3.30 s |
+| Hub commands lost | 1 | 0 | 11 (WiFi) | 0 |
+
+0 handshake failures and 0 board errors in every run, except as noted. The
+patched blocking run on the D1 mini lost its WiFi at 11 minutes, when the
+access point disappeared (the board's scan stopped finding it), so it has 57
+handshakes, and its lost commands are from that. Neither the P4 nor this
+board crashed.
+
+- **Blocking on the loop freezes the node for the whole handshake**: about
+  1.2 s on the P4 and 2.5 s on the D1 mini, about 6 times a minute. Touch
+  presses and temperature readings wait behind the crypto, and the hub's
+  commands queue up.
+- **On a worker, the freeze goes away on either firmware.** The worst touch
+  delay drops 9–14× on the P4 and 9–21× on the D1 mini; the top of each range
+  is the patched firmware.
+- **The second core is what makes the D1 mini usable.** On stock, the worker
+  shares the loop's core under the GIL, so 1,192 touch polls ran more than
+  40 ms late, and the worst was 277 ms. On patched, 45 ran late, and the worst
+  was 117 ms. On the P4 the difference is smaller (273 to 33), because its
+  cores are faster and it has no WiFi on core 0.
+- **The crypto takes about 30 % longer on the D1 mini's worker** than when it
+  blocks the loop. It shares core 0 with WiFi, or, on stock, takes turns with
+  the loop. A slower handshake is the right trade, because the node stays
+  responsive while it runs.
+
+The hub-command round trips aren't in these tables. A Nagle / delayed-ACK
+interaction in the host harness added up to ~107 ms to each, in every mode.
+With `TCP_NODELAY` on the host's sockets, fixed since, the stock P4 worker case
+gives 10 ms p50 and 141 ms p99.
+
 ## Earlier soaks at each board's own size
 
 These used the default profile, which sizes the load to the board's heap. So

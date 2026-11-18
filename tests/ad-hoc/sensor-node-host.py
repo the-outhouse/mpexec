@@ -155,6 +155,7 @@ class Bus:
             threading.Thread(target=self._hub_link, args=(c,), daemon=True).start()
 
     def _hub_link(self, c):
+        c.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         c.settimeout(30)
         t0 = time.time()
         try:
@@ -229,6 +230,7 @@ class Bus:
         t0 = time.time()
         try:
             c = socket.create_connection((self.board_ip, self.args.node_port), timeout=30)
+            c.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         except OSError as e:
             self.add("busmon_fail")
             self.log.event("HS-FAIL", "busmon connect: %r" % e, context=False)
@@ -266,23 +268,70 @@ def host_ip(toward):
     return ip
 
 
-def deploy(port, outhouse, cfg):
+def repl_put(port, files):
+    """Copy (src, dest) files through the friendly REPL, for boards where
+    mpremote can't get a raw REPL (the D1 mini after a soak). Resets the board
+    through RTS first, then sends one line at a time and waits for the prompt."""
+    import serial
+    s = serial.Serial(port, 115200, timeout=0.1)
+
+    def line(text, timeout=5):
+        s.write(text.encode() + b"\r\n")
+        got = b""
+        end = time.time() + timeout
+        while not got.endswith(b">>> ") and time.time() < end:
+            got += s.read(4096)
+        if not got.endswith(b">>> "):
+            sys.exit("no prompt after %r: %r" % (text[:40], got[-200:]))
+        return got.decode(errors="replace")
+
+    s.dtr = False
+    s.rts = True
+    time.sleep(0.2)
+    s.rts = False
+    time.sleep(4)
+    s.read(100000)
+    s.write(b"\x03")
+    time.sleep(0.3)
+    s.read(100000)
+    line("import os")
+    for d in sorted({os.path.dirname(dest) for _, dest in files} - {""}):
+        line("try: os.mkdir(%r)\r\nexcept OSError: pass\r\n" % d)
+    for src, dest in files:
+        with open(src, "rb") as f:
+            data = f.read()
+        line("f=open(%r,'wb')" % dest)
+        for i in range(0, len(data), 256):
+            line("f.write(%r)" % data[i:i + 256])
+        line("f.close()")
+        out = line("print('SIZE', os.stat(%r)[6])" % dest)
+        if "SIZE %d" % len(data) not in out:
+            sys.exit("copy of %s failed: %s" % (dest, out[-200:]))
+    s.close()
+
+
+def deploy(port, outhouse, cfg, via_repl):
     src = os.path.join(outhouse, "src", "lib", "crypto")
     with tempfile.TemporaryDirectory() as d:
-        cmds = []
+        files = []
         for name in CRYPTO_FILES:
             out = os.path.join(d, name + ".mpy")
             subprocess.run(["mpy-cross", "-O2", "-s", "lib/crypto/%s.py" % name, "-o", out,
                             os.path.join(src, name + ".py")], check=True)
-            cmds += ["fs", "cp", out, ":lib/crypto/%s.mpy" % name, "+"]
+            files.append((out, "lib/crypto/%s.mpy" % name))
         node = os.path.join(d, "node.json")
         with open(node, "w") as f:
             json.dump(cfg, f)
+        files += [(node, "node.json"), (BOARD_SCRIPT, "sensor_node.py")]
+        if via_repl:
+            repl_put(port, files)
+            return
         subprocess.run(["mpremote", "connect", port, "fs", "mkdir", ":lib/crypto"],
                        capture_output=True)
-        subprocess.run(["mpremote", "connect", port] + cmds +
-                       ["fs", "cp", node, ":node.json", "+",
-                        "fs", "cp", BOARD_SCRIPT, ":sensor_node.py"], check=True)
+        cmds = []
+        for local, dest in files:
+            cmds += ["fs", "cp", local, ":" + dest, "+"]
+        subprocess.run(["mpremote", "connect", port] + cmds[:-1], check=True)
 
 
 # ---------------------------------------------------------------- summary
@@ -318,10 +367,13 @@ def summarize(rows, start, log):
     tot = {"hb": [0] * HIST_BINS, "touch": [0] * HIST_BINS}
     allr = {"crypto": [], "rtt": [], "gap": [], "hs": [], "errors": 0, "fails": 0,
             "hb_worst": 0, "touch_worst": 0, "bad_mac": 0, "cmd_lost": 0}
+    prev_ok = prev_fail = 0
     for i, (b, h) in enumerate(rows):
-        hs = b["hs"]
-        ok = hs["dial"][0] + hs["listen"][0]
-        fail = hs["dial"][1] + hs["listen"][1]
+        hs = b["hs"]                     # running totals on the board
+        ok = hs["dial"][0] + hs["listen"][0] - prev_ok
+        fail = hs["dial"][1] + hs["listen"][1] - prev_fail
+        prev_ok += ok
+        prev_fail += fail
         c = b["crypto_ms"]
         hb = b["hist"].get("hb", [0] * HIST_BINS)
         th = b["hist"].get("touch", [0] * HIST_BINS)
@@ -387,6 +439,8 @@ def main():
     ap.add_argument("--touch-pin", type=int, default=4)
     ap.add_argument("--board-ip", default="192.168.1.123", help="for the host's own address lookup")
     ap.add_argument("--no-copy", action="store_true")
+    ap.add_argument("--copy-via-repl", action="store_true",
+                    help="copy through the friendly REPL when mpremote can't get a raw REPL")
     args = ap.parse_args()
 
     start = time.strftime("%Y%m%d-%H%M%S")
@@ -400,7 +454,7 @@ def main():
            "hub_host": host_ip(args.board_ip), "hub_port": args.hub_port,
            "listen_port": args.node_port, "touch_pin": args.touch_pin}
     if not args.no_copy:
-        deploy(args.device, args.outhouse, cfg)
+        deploy(args.device, args.outhouse, cfg, args.copy_via_repl)
     with open(os.path.join(log.dir, "args.json"), "w") as f:
         json.dump(vars(args), f, indent=1)
 

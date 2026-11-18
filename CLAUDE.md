@@ -30,7 +30,9 @@ host. Pure Python, no build step.
   scripts (`probe-caps.py`, `gc-stall.py`, `gc-tuning.py`, `parallel-check.py`,
   `gc-soak.py`, `alloc-cost.py`, `gc-race.py`, `grow-race.py`), plus the long soak:
   `long-soak.py` runs on the board and `long-soak-host.py` drives it from the
-  host (logs in `tests/ad-hoc/soak-logs/`, gitignored).
+  host (`--profile common` for the same load on every board); `sensor-node.py`
+  plus `sensor-node-host.py` run the Outhouse handshake crypto blocking or on
+  the worker beside a touch/temperature node (logs in `tests/ad-hoc/soak-logs/`, gitignored).
 - `firmware/esp32/` — patch + podman build script for the experimental
   no-GIL "mpexec parallel" firmware (`_thread` on core 0), one `MPEXEC` variant
   per dual-core board (ESP32-P4, classic ESP32). `stock/` holds the stock
