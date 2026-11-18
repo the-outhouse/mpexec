@@ -1,0 +1,112 @@
+# Giving an ESP32 the second core
+
+Stock MicroPython on a dual-core ESP32 keeps Python on one core: `_thread`
+tasks are pinned to the main task's core, and the GIL makes them take turns.
+mpexec then reads the board as `timesliced`. The `mpexec parallel` firmware
+changes both, so the worker runs Python on core 0 while the asyncio loop
+runs on core 1, the way rp2 works.
+
+Status: **experimental, opt-in**. It passed a 10 h soak on the ESP32-P4 and
+the GC race check on a classic ESP32 (D1 mini). See [README.md](README.md) for
+the results and [../todos/esp32-pinned-core.md](../todos/esp32-pinned-core.md)
+for the decision.
+
+## Which chips it's for
+
+| Chip | Cores | Worth it? |
+|---|---|---|
+| ESP32-P4 | 2× RISC-V | **Yes, the target.** With a C6 coprocessor for the radio, core 0 is otherwise free. Built and soaked (`PRE_REV3` silicon). |
+| ESP32 (classic: D1 mini, DevKitC, …) | 2× Xtensa | Yes, though core 0 also runs WiFi and BLE, so the worker gets less of it. Built and checked. |
+| ESP32-S3 | 2× Xtensa | Should work, with the same Xtensa code as the classic ESP32. Not built yet. |
+| S2, C2, C3, C5, C6, H2 | 1 | No. There's no second core. Stock is already the right build, and mpexec reads it as `timesliced`. |
+
+## What the patch does
+
+`firmware/esp32-p4/mpexec-parallel.patch`, against MicroPython v1.29.0. A
+build without one of its variants behaves exactly as stock.
+
+1. **Builds without the GIL** (`MICROPY_PY_THREAD_GIL=0`), and pins `_thread`
+   tasks to core 0 (`MP_THREAD_COREID=0`).
+2. **Adds a cheap recursive lock** for the GC and the qstr pool, which need
+   one once the GIL is gone.
+3. **Stops the world for the GC's mark phase.** The collector waits until the
+   other thread is at a safepoint, so objects held only in its registers
+   aren't freed under it. On Xtensa, the register windows are spilled to the
+   stack first.
+4. **Fixes a heap-growth race**, and a soft reset that panicked with the
+   worker running.
+5. **Names the board `... mpexec parallel`.** `caps.py` reads that marker from
+   `os.uname().machine`. Without it, a no-GIL esp32 build still reads as
+   `timesliced`.
+
+The full list, and why each change is there, is in
+`firmware/esp32-p4/README.md`.
+
+## Build and flash a supported board
+
+Needs podman (or `RUNTIME=docker`). The first build takes about 10 minutes.
+
+```shell
+# ESP32-P4, pre-rev3 silicon (the Olimex DevKit is v1.3)
+firmware/esp32-p4/build.sh
+esptool --port /dev/ttyACM0 --baud 460800 write-flash 0x2000 firmware/esp32-p4/build/firmware.bin
+
+# Classic ESP32
+BOARD=ESP32_GENERIC VARIANT=MPEXEC firmware/esp32-p4/build.sh
+esptool --port /dev/ttyUSB0 --baud 460800 write-flash 0x1000 firmware/esp32-p4/build/firmware-ESP32_GENERIC-MPEXEC.bin
+```
+
+Flashing without an erase keeps the filesystem, so `/lib/mpexec` and
+`/wifi.json` stay. To go back to stock, flash the stock image from
+`firmware/<chip>/stock/` at the same offset.
+
+Then check it:
+1. `probe-caps.py` should show `pinned=True` and `threading='parallel'`.
+2. Run steps 3 to 5 of [testing.md](testing.md).
+
+## Adding a board
+
+A board is a variant file in the MicroPython tree. Copy the classic ESP32's
+variant, `ports/esp32/boards/ESP32_GENERIC/mpconfigvariant_MPEXEC.cmake`:
+
+```cmake
+list(APPEND MICROPY_DEF_BOARD
+    MICROPY_HW_BOARD_NAME="Generic ESP32 module, mpexec parallel"
+    MICROPY_PY_THREAD_GIL=0
+    MP_THREAD_COREID=0
+)
+```
+
+Put it in the board's directory, for example
+`boards/ESP32_GENERIC_S3/mpconfigvariant_MPEXEC.cmake`, with its own board
+name. **Keep `mpexec parallel` in the name**, or `caps.py` won't trust the
+build. If the board already has variants, start from one, as the P4's
+`PRE_REV3_MPEXEC` starts from `PRE_REV3`. Then:
+
+1. Make the change in the build tree (`firmware/esp32-p4/build/micropython-v1.29.0/`).
+2. Build it with `BOARD=<board> VARIANT=MPEXEC firmware/esp32-p4/build.sh`.
+3. Regenerate the patch from that tree. Stage only the source files: `git add`
+   the new variant file and anything under `ports/` or `py/` you changed, but not
+   `managed_components/` or a rewritten `lockfiles/` entry, which a failed
+   configure can leave behind. Then
+   `git diff --cached > ../../mpexec-parallel.patch`.
+4. Check that the patch still applies to a fresh v1.29.0 checkout.
+
+A new CPU architecture would also need a `gc_helper_get_regs_and_sp()` that
+gets every register the caller might hold onto the stack. RISC-V and Xtensa
+are covered.
+
+## Freezing the Outhouse Framework into it
+
+The Outhouse Framework's freeze tool builds its own firmware. For a
+second-core board it has to start from this patched tree, and it must keep
+`mpexec parallel` in `MICROPY_HW_BOARD_NAME`. mpexec itself doesn't need
+freezing ([../todos/tooling.md](../todos/tooling.md)).
+
+## Rules for jobs on these builds
+
+The same rules as on rp2: jobs are bytes in, bytes out. They must not touch
+sockets, `machine` peripherals or flash, because the drivers were written
+for the GIL and stay on the loop's core. On a classic ESP32 or an S3, WiFi
+preempts the worker on core 0, so jobs run slower than the speed-up numbers
+suggest while the radio is busy.
