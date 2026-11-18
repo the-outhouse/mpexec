@@ -73,7 +73,7 @@ class Esp32PinnedTest(unittest.TestCase):
             "Generic ESP32P4 with pre revision 3 chip with ESP32-P4"))
 
     def test_mpexec_parallel_p4_is_pinned(self):
-        # firmware/esp32-p4 build on the same board.
+        # firmware/esp32 build on the same board.
         self.assertTrue(_esp32_pinned(
             "Generic ESP32P4 with pre revision 3 chip, mpexec parallel with ESP32-P4"))
 

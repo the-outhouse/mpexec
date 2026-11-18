@@ -22,7 +22,7 @@ for the decision.
 
 ## What the patch does
 
-`firmware/esp32-p4/mpexec-parallel.patch`, against MicroPython v1.29.0. A
+`firmware/esp32/mpexec-parallel.patch`, against MicroPython v1.29.0. A
 build without one of its variants behaves exactly as stock.
 
 1. **Builds without the GIL** (`MICROPY_PY_THREAD_GIL=0`), and pins `_thread`
@@ -40,7 +40,7 @@ build without one of its variants behaves exactly as stock.
    `timesliced`.
 
 The full list, and why each change is there, is in
-`firmware/esp32-p4/README.md`.
+`firmware/esp32/README.md`.
 
 ## Build and flash a supported board
 
@@ -48,12 +48,12 @@ Needs podman (or `RUNTIME=docker`). The first build takes about 10 minutes.
 
 ```shell
 # ESP32-P4, pre-rev3 silicon (the Olimex DevKit is v1.3)
-firmware/esp32-p4/build.sh
-esptool --port /dev/ttyACM0 --baud 460800 write-flash 0x2000 firmware/esp32-p4/build/firmware.bin
+firmware/esp32/build.sh
+esptool --port /dev/ttyACM0 --baud 460800 write-flash 0x2000 firmware/esp32/build/firmware-ESP32_GENERIC_P4-PRE_REV3_MPEXEC.bin
 
 # Classic ESP32
-BOARD=ESP32_GENERIC VARIANT=MPEXEC firmware/esp32-p4/build.sh
-esptool --port /dev/ttyUSB0 --baud 460800 write-flash 0x1000 firmware/esp32-p4/build/firmware-ESP32_GENERIC-MPEXEC.bin
+BOARD=ESP32_GENERIC VARIANT=MPEXEC firmware/esp32/build.sh
+esptool --port /dev/ttyUSB0 --baud 460800 write-flash 0x1000 firmware/esp32/build/firmware-ESP32_GENERIC-MPEXEC.bin
 ```
 
 Flashing without an erase keeps the filesystem, so `/lib/mpexec` and
@@ -83,8 +83,8 @@ name. **Keep `mpexec parallel` in the name**, or `caps.py` won't trust the
 build. If the board already has variants, start from one, as the P4's
 `PRE_REV3_MPEXEC` starts from `PRE_REV3`. Then:
 
-1. Make the change in the build tree (`firmware/esp32-p4/build/micropython-v1.29.0/`).
-2. Build it with `BOARD=<board> VARIANT=MPEXEC firmware/esp32-p4/build.sh`.
+1. Make the change in the build tree (`firmware/esp32/build/micropython-v1.29.0/`).
+2. Build it with `BOARD=<board> VARIANT=MPEXEC firmware/esp32/build.sh`.
 3. Regenerate the patch from that tree. Stage only the source files: `git add`
    the new variant file and anything under `ports/` or `py/` you changed, but not
    `managed_components/` or a rewritten `lockfiles/` entry, which a failed

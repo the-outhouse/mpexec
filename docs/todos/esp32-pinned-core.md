@@ -8,7 +8,7 @@ The `caps.py` marker is done (2026-11-18). Still to do: a soak on the P4 + C6
 target board
 (captured 2026-11-14; port facts checked against MicroPython master the same
 day). Target board: ESP32-P4 + C6 (decided 2026-11-15); d1mini is a curiosity.
-**Firmware:** [../../firmware/esp32-p4/](../../firmware/esp32-p4/README.md)
+**Firmware:** [../../firmware/esp32/](../../firmware/esp32/README.md)
 **Background:** [../notes/esp32.md](../notes/esp32.md)
 **Relates to:** the Outhouse Framework's `docs/todos/freeze-tool.md` (it already builds
 custom esp32 firmware for d1mini, but not yet for P4), [hardware-verification.md](hardware-verification.md)
@@ -109,7 +109,7 @@ board config must keep the marker in the board name
 ## Results on the Olimex ESP32-P4-DevKit (2026-11-15)
 
 Patched v1.29.0 `ESP32_GENERIC_P4` variant `PRE_REV3_MPEXEC`, built with
-`firmware/esp32-p4/build.sh`. The patch needed a third change beyond the two
+`firmware/esp32/build.sh`. The patch needed a third change beyond the two
 above: the esp32 port had no recursive mutex, and the core GC needs one once
 the GIL is off. The first build used a FreeRTOS recursive mutex, which made
 every allocation ~8 µs slower. The current build uses a spinning CAS lock like
@@ -229,7 +229,7 @@ echo clients flat out ([esp32-long-soak.md](esp32-long-soak.md#runs)):
 
 Limits that go with it:
 - **You have to build your own firmware.** The patch is against v1.29.0 only
-  (`firmware/esp32-p4/build.sh`), and each MicroPython release needs a rebase.
+  (`firmware/esp32/build.sh`), and each MicroPython release needs a rebase.
   The `gc_alloc()` fix in it is an upstream bug, worth offering upstream on its
   own.
 - **Only the P4 without a C6 is tested.** The target P4 + C6 board needs its own

@@ -3,9 +3,9 @@
 **Status:** DONE 2026-11-15 (captured 2026-11-15). The spin lock is in
 `mpexec-parallel.patch`, and every "done when" item is met. The hours-long soak
 continues in [esp32-pinned-core.md](esp32-pinned-core.md).
-**Area:** `firmware/esp32-p4/mpexec-parallel.patch` (`ports/esp32/mpthreadport.[ch]`)
+**Area:** `firmware/esp32/mpexec-parallel.patch` (`ports/esp32/mpthreadport.[ch]`)
 **Relates to:** [esp32-pinned-core.md](esp32-pinned-core.md#results-on-the-olimex-esp32-p4-devkit-2026-11-15),
-[../../firmware/esp32-p4/README.md](../../firmware/esp32-p4/README.md)
+[../../firmware/esp32/README.md](../../firmware/esp32/README.md)
 
 ## The problem
 
@@ -104,7 +104,7 @@ don't matter for speed.
 ## Steps
 
 1. **Baseline on stock.** DONE 2026-11-15. Flashed stock
-   `firmware/esp32-p4/stock/ESP32_GENERIC_P4-PRE_REV3-20260824-v1.29.0.bin`
+   `firmware/esp32/stock/ESP32_GENERIC_P4-PRE_REV3-20260824-v1.29.0.bin`
    and ran `tests/ad-hoc/parallel-check.py` three times (spread ≤ 3 ms):
    `alloc` 770 ms alone, `noalloc` 607 ms alone, both ~1.0× with two
    threads. The target for single-thread allocation is therefore ~770 ms
@@ -137,7 +137,7 @@ don't matter for speed.
 
 3. **Implement the spin lock** in the patch (replacing the
    `xSemaphoreCreateRecursiveMutexStatic` version), rebuild with
-   `firmware/esp32-p4/build.sh` and flash. DONE 2026-11-15. It is the code above, using `esp_cpu_compare_and_set()`. Checked in the
+   `firmware/esp32/build.sh` and flash. DONE 2026-11-15. It is the code above, using `esp_cpu_compare_and_set()`. Checked in the
    IDF v5.5.2 source: on RISC-V that is a bare `lr.w`/`sc.w` loop with no
    `.aq`/`.rl` and no `"memory"` clobber. The acquire fence after taking the
    lock and the release store on unlock are therefore both required, as

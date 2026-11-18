@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
-# Build the mpexec "parallel" ESP32-P4 firmware: MicroPython with no GIL and
-# _thread pinned to core 0 (see README.md next to this script).
+# Build the mpexec "parallel" firmware for a dual-core ESP32 board: MicroPython
+# with no GIL and _thread pinned to core 0 (see README.md next to this script).
+# BOARD and VARIANT pick one of the patch's MPEXEC variants; the P4 by default.
 #
-#   firmware/esp32-p4/build.sh                 # -> firmware/esp32-p4/build/firmware.bin
-#   VARIANT=PRE_REV3_MPEXEC firmware/esp32-p4/build.sh
-#   BOARD=ESP32_GENERIC VARIANT=MPEXEC firmware/esp32-p4/build.sh
-#                                              # -> build/firmware-ESP32_GENERIC-MPEXEC.bin
+#   firmware/esp32/build.sh                              # ESP32-P4 (pre-rev3)
+#   BOARD=ESP32_GENERIC VARIANT=MPEXEC firmware/esp32/build.sh   # classic ESP32
+#
+# The image lands in firmware/esp32/build/firmware-<BOARD>-<VARIANT>.bin, and
+# the script prints the esptool line to flash it.
 #
 # Needs podman (or docker via RUNTIME=docker) and network access. The
-# MicroPython checkout is cached in firmware/esp32-p4/build/, which is
+# MicroPython checkout is cached in firmware/esp32/build/, which is
 # gitignored; delete it to start clean.
 set -euo pipefail
 
@@ -41,13 +43,12 @@ fi
     make -j"$(nproc)" BOARD="$BOARD" BOARD_VARIANT="$VARIANT"
 '
 
-if [ "$BOARD" = ESP32_GENERIC_P4 ]; then
-    OUT="$WORK/firmware.bin"
-    OFFSET=0x2000
-else
-    OUT="$WORK/firmware-$BOARD-$VARIANT.bin"
-    OFFSET=0x1000   # classic ESP32's bootloader offset; check the board's docs for others
-fi
+OUT="$WORK/firmware-$BOARD-$VARIANT.bin"
+case "$BOARD" in          # the bootloader's offset, as on micropython.org's download pages
+    ESP32_GENERIC|ESP32_GENERIC_S2) OFFSET=0x1000 ;;
+    ESP32_GENERIC_P4|ESP32_GENERIC_C5) OFFSET=0x2000 ;;
+    *) OFFSET=0x0 ;;      # S3, C3, C6, ...: check the board's download page
+esac
 cp "$MP/ports/esp32/build-$BOARD-$VARIANT/firmware.bin" "$OUT"
 echo
 echo "Built $OUT. Flash with:"

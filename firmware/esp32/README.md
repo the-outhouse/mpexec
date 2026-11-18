@@ -1,14 +1,20 @@
-# ESP32-P4 "mpexec parallel" firmware
+# ESP32 "mpexec parallel" firmware
 
-MicroPython v1.29.0 for the ESP32-P4, built **without the GIL** and with
+MicroPython v1.29.0 for dual-core ESP32 chips, built **without the GIL** and with
 `_thread` threads **pinned to core 0**. The main task stays on core 1. With
 this build, mpexec's `ThreadBackend` runs Python on core 0 in parallel with
 the asyncio loop, as it does on rp2. It is an experiment
-(`docs/todos/esp32-pinned-core.md`), not a supported port.
+(`docs/todos/esp32-pinned-core.md`), not a supported port. The how-to, and
+which chips it's for, is `docs/boards/second-core.md`. This file is the
+reference for what the patch changes.
+
+The patch is against MicroPython's `esp32` port, which covers every chip.
+Each board gets an `MPEXEC` variant. There are two so far: the ESP32-P4
+(`ESP32_GENERIC_P4`, `PRE_REV3_MPEXEC`, the default) and the classic ESP32.
 
 ```shell
-firmware/esp32-p4/build.sh     # podman + espressif/idf:v5.5.2, ~10 min cold
-esptool --port /dev/ttyACM0 --baud 460800 write-flash 0x2000 firmware/esp32-p4/build/firmware.bin
+firmware/esp32/build.sh     # podman + espressif/idf:v5.5.2, ~10 min cold
+esptool --port /dev/ttyACM0 --baud 460800 write-flash 0x2000 firmware/esp32/build/firmware-ESP32_GENERIC_P4-PRE_REV3_MPEXEC.bin
 ```
 
 The same patch also builds for the classic dual-core ESP32 (tested on a D1
@@ -16,15 +22,20 @@ mini ESP32, ESP32-D0WD-V3, 2026-11-18). There core 0 also runs the WiFi
 stack, so it is the worst case, not the target:
 
 ```shell
-BOARD=ESP32_GENERIC VARIANT=MPEXEC firmware/esp32-p4/build.sh
+BOARD=ESP32_GENERIC VARIANT=MPEXEC firmware/esp32/build.sh
 esptool --port /dev/ttyUSB0 erase-flash      # first time only: wipes the filesystem
-esptool --port /dev/ttyUSB0 --baud 460800 write-flash 0x1000 firmware/esp32-p4/build/firmware-ESP32_GENERIC-MPEXEC.bin
+esptool --port /dev/ttyUSB0 --baud 460800 write-flash 0x1000 firmware/esp32/build/firmware-ESP32_GENERIC-MPEXEC.bin
 ```
 
-Flashing at 0x2000 without an erase keeps the filesystem, including a
-deployed `/lib/mpexec`. To go back to stock, flash
-`stock/ESP32_GENERIC_P4-PRE_REV3-20260824-v1.29.0.bin` (from
-micropython.org, sha256 `59812e68…876d6cc5`) the same way.
+Flashing without an erase keeps the filesystem, including a deployed
+`/lib/mpexec`. To go back to stock, flash the board's image from `stock/` at
+the same offset. Each is from micropython.org:
+
+| Image | Chip | Offset | sha256 |
+|---|---|---|---|
+| `ESP32_GENERIC_P4-PRE_REV3-20260824-v1.29.0.bin` | P4, pre-rev3 | 0x2000 | `59812e68…876d6cc5` |
+| `ESP32_GENERIC-20260824-v1.29.0.bin` | classic ESP32 | 0x1000 | `e67ad601…bd95f6` |
+| `ESP32_GENERIC_C5-20260824-v1.29.0.bin` | C5 (single core, stock only) | 0x2000 | `24a9d43e…bdc77d0` |
 
 ## What the patch changes (`mpexec-parallel.patch`)
 

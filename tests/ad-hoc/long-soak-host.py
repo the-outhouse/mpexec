@@ -38,9 +38,9 @@ import zlib
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, "..", ".."))
 BOARD_SCRIPT = os.path.join(HERE, "long-soak.py")
-ELF = os.path.join(ROOT, "firmware", "esp32-p4", "build", "micropython-v1.29.0", "ports", "esp32",
+ELF = os.path.join(ROOT, "firmware", "esp32", "build", "micropython-v1.29.0", "ports", "esp32",
                    "build-ESP32_GENERIC_P4-PRE_REV3_MPEXEC", "micropython.elf")
-PATCH = os.path.join(ROOT, "firmware", "esp32-p4", "mpexec-parallel.patch")
+PATCH = os.path.join(ROOT, "firmware", "esp32", "mpexec-parallel.patch")
 IDF_IMAGE = os.environ.get("IDF_IMAGE", "docker.io/espressif/idf:v5.5.2")
 
 CRASH_RE = re.compile(r"Guru Meditation|^rst:|ESP-ROM:|abort\(\) was called|Backtrace:|"

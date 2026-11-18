@@ -116,7 +116,7 @@ which the last-split handles.
 
 Both Picos are measured ([../todos/hardware-verification.md](../todos/hardware-verification.md)),
 and they're the baseline a patched ESP32 should match. A patched P4 build
-(`firmware/esp32-p4/`) now runs allocation-free Python on both cores at 1.99×,
+(`firmware/esp32/`) now runs allocation-free Python on both cores at 1.99×,
 but allocation is serialised behind a costly GC mutex. See
 [../todos/esp32-pinned-core.md](../todos/esp32-pinned-core.md#results-on-the-olimex-esp32-p4-devkit-2026-11-15).
 The hours-long soak still decides go or no-go. The d1mini can follow

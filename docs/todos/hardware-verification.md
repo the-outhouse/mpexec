@@ -458,7 +458,7 @@ both builds. It got a DHCP lease in 2 s, and a host ping gave 0% loss and
 
 An ESP32-C5NR4 (revision 1.0): one 240 MHz RISC-V core plus an LP core,
 dual-band WiFi 6, 4 MB embedded PSRAM. Stock `ESP32_GENERIC_C5` v1.29.0
-(`firmware/esp32-c5/stock/`, sha256 `24a9d43e…bdc77d0`), erased and flashed at
+(`firmware/esp32/stock/`, sha256 `24a9d43e…bdc77d0`), erased and flashed at
 0x2000.
 - `probe-caps.py`: machine `ESP32C5 module with ESP32-C5`, `_thread='GIL'`,
   `Capabilities(..., gil=True, cores=1, pinned=False, threading='timesliced')`.

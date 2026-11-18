@@ -28,7 +28,7 @@ per hour). **Verdict: go**, recorded in
 **Board:** Olimex ESP32-P4-DevKit (pre-rev3, Ethernet, no C6), spin-GC-lock build
 **Relates to:** [esp32-pinned-core.md](esp32-pinned-core.md) (step 3 of its
 suggested order), [esp32-gc-lock.md](esp32-gc-lock.md),
-[../../firmware/esp32-p4/README.md](../../firmware/esp32-p4/README.md)
+[../../firmware/esp32/README.md](../../firmware/esp32/README.md)
 
 ## What the 180 s `gc-soak.py` doesn't cover
 
