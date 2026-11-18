@@ -24,7 +24,7 @@ become the record), or fold the useful background into `docs/notes/`.
   pinned to the other core, GIL off) so Python runs on both cores. Running on
   an Olimex ESP32-P4-DevKit: 1.99× on allocation-free jobs, 1.91× on
   allocating ones. **Go** (2026-11-18) as opt-in experimental firmware.
-  **Next:** the `caps.py` marker, then a soak on the P4 + C6 target board.
+  The `caps.py` marker is done. **Next:** a soak on the P4 + C6 target board.
 - [esp32-long-soak.md](esp32-long-soak.md) — DONE 2026-11-18, **go**: the
   go/no-go soak for the no-GIL P4 build. The shakedown found two crashes, each
   with a repro and a fix in the patch: the collector scanning a running core

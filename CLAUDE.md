@@ -43,11 +43,15 @@ host. Pure Python, no build step.
   `_thread` (may be `None`), `ticks_ms`/`ticks_diff`, and `ThreadSafeFlag`
   (built into MicroPython's asyncio; a `call_soon_threadsafe` shim on CPython
   that must be constructed inside the running loop).
-- `caps.py` — `probe()` returns `Capabilities(platform, threads, gil, cores)`
-  whose `threading` is `parallel` / `timesliced` / `none`. GIL comes from
+- `caps.py` — `probe()` returns `Capabilities(platform, threads, gil, cores,
+  pinned)` whose `threading` is `parallel` / `timesliced` / `none`. GIL comes from
   `sys.implementation._thread` (`"GIL"`/`"unsafe"`) with a `sys.platform`
   fallback; esp32 core count comes from the MCU part of `os.uname().machine`
   (`"<board> with <mcu>"`; a P4 board name can mention its C6 coprocessor).
+  `pinned` (threads run off the loop's core) is always true except on esp32,
+  where it needs the `mpexec parallel` board-name marker from
+  `firmware/esp32-p4/`. Stock esp32 keeps threads on the loop's core, so a
+  GIL-off build without the marker reads as `timesliced`.
   Verified on a Pico 2 W (1.28), a Pico RP2040 (1.27) and an Olimex
   ESP32-P4-DevKit (1.29 `PRE_REV3`, no C6). The ESP32-P4 + C6 is the ESP32 target
   (`docs/todos/hardware-verification.md`, `docs/todos/esp32-pinned-core.md`).

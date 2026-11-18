@@ -511,4 +511,4 @@ reproduces in minutes.
 - Sockets or hardware from a job. Jobs keep the bytes-in, bytes-out rule
   (`docs/todos/rp2-core1-hazards.md`). A negative test of what goes wrong if
   a job breaks that rule is a separate idea.
-- The `caps.py` marker ([esp32-pinned-core.md](esp32-pinned-core.md)).
+- The `caps.py` marker (DONE 2026-11-18, [esp32-pinned-core.md](esp32-pinned-core.md#mpexec-side)).

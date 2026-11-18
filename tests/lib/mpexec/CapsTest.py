@@ -1,7 +1,7 @@
 import unittest
 
 from mpexec import NONE, PARALLEL, TIMESLICED, Capabilities, probe
-from mpexec.caps import _esp32_cores
+from mpexec.caps import _esp32_cores, _esp32_pinned
 
 
 class CapabilitiesTest(unittest.TestCase):
@@ -19,6 +19,15 @@ class CapabilitiesTest(unittest.TestCase):
     def test_no_gil_but_one_core_is_timesliced(self):
         caps = Capabilities("esp32", threads=True, gil=False, cores=1)
         self.assertEqual(TIMESLICED, caps.threading)
+
+    def test_esp32_no_gil_unpinned_is_timesliced(self):
+        # A GIL-off build that leaves _thread on the loop's core.
+        caps = Capabilities("esp32", threads=True, gil=False, cores=2, pinned=False)
+        self.assertEqual(TIMESLICED, caps.threading)
+
+    def test_esp32_no_gil_pinned_is_parallel(self):
+        caps = Capabilities("esp32", threads=True, gil=False, cores=2, pinned=True)
+        self.assertEqual(PARALLEL, caps.threading)
 
     def test_no_thread_module_is_none(self):
         caps = Capabilities("esp8266", threads=False, gil=True, cores=1)
@@ -54,6 +63,20 @@ class Esp32CoresTest(unittest.TestCase):
     def test_no_with_falls_back_to_whole_string(self):
         self.assertEqual(1, _esp32_cores("ESP32S2"))
         self.assertEqual(2, _esp32_cores("ESP32S3"))
+
+
+class Esp32PinnedTest(unittest.TestCase):
+
+    def test_stock_p4_is_not_pinned(self):
+        # Stock 1.29 PRE_REV3 image on the Olimex ESP32-P4-DevKit.
+        self.assertFalse(_esp32_pinned(
+            "Generic ESP32P4 with pre revision 3 chip with ESP32-P4"))
+
+    def test_mpexec_parallel_p4_is_pinned(self):
+        # firmware/esp32-p4 build on the same board.
+        self.assertTrue(_esp32_pinned(
+            "Generic ESP32P4 with pre revision 3 chip, mpexec parallel with ESP32-P4"))
+
 
 if __name__ == "__main__":
     unittest.main()

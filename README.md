@@ -12,6 +12,7 @@ do and picks a backend:
 | Board | What you get | Backend chosen by `"auto"` |
 |---|---|---|
 | Pico / Pico 2 (rp2) | One extra thread **on core 1**, no GIL: real parallelism | `thread` |
+| ESP32 with the `mpexec parallel` firmware (`firmware/esp32-p4/`, experimental) | Like rp2: the worker on core 0, the loop on core 1, no GIL | `thread` |
 | ESP32, unix port, CPython | Threads sharing the interpreter via a GIL: no extra throughput, but a long job can't freeze the loop | `thread` (or `inline` with `allow_timesliced=False`) |
 | No `_thread` in the firmware | Cooperative only | `inline` |
 

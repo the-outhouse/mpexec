@@ -5,8 +5,9 @@
 - **parallel** — threads exist, there's no GIL and more than one core: Python
   bytecode really runs on two cores at once (rp2: RP2040 / RP2350).
 - **timesliced** — threads exist but share the interpreter via a GIL (esp32,
-  the unix port, stock CPython). A busy thread slows the asyncio loop down but
-  can't freeze it, because the GIL is handed over every few bytecodes.
+  the unix port, stock CPython), or share the loop's core. A busy thread slows
+  the asyncio loop down but can't freeze it, because the GIL (or the core) is
+  handed over regularly.
 - **none** — no ``_thread``; only cooperative asyncio is left.
 
 See docs/todos/hardware-verification.md: the per-port facts below are what the
@@ -24,21 +25,28 @@ NONE = "none"
 # esp32 variants with a single CPU core (os.uname().machine names the chip).
 _SINGLE_CORE_ESP32 = ("ESP32S2", "ESP32C2", "ESP32C3", "ESP32C5", "ESP32C6", "ESP32H2")
 
+# Board-name marker of firmware/esp32-p4/mpexec-parallel.patch, which pins
+# _thread threads to core 0 while the loop stays on core 1.
+ESP32_PINNED_MARKER = "mpexec parallel"
+
 
 class Capabilities:
     """What the runtime offers. Plain values so tests can build any board."""
 
-    def __init__(self, platform, threads, gil, cores):
+    def __init__(self, platform, threads, gil, cores, pinned=True):
         self.platform = platform
         self.threads = threads
         self.gil = gil
         self.cores = cores
+        # Whether a _thread thread runs on a different core from the loop.
+        # rp2 always (core 1); stock esp32 puts threads on the loop's core.
+        self.pinned = pinned
 
     @property
     def threading(self):
         if not self.threads:
             return NONE
-        if self.gil or self.cores < 2:
+        if self.gil or self.cores < 2 or not self.pinned:
             return TIMESLICED
         return PARALLEL
 
@@ -47,8 +55,9 @@ class Capabilities:
         return self.threading == PARALLEL
 
     def __repr__(self):
-        return "Capabilities(platform={!r}, threads={}, gil={}, cores={}, threading={!r})".format(
-            self.platform, self.threads, self.gil, self.cores, self.threading)
+        return ("Capabilities(platform={!r}, threads={}, gil={}, cores={}, pinned={}, "
+                "threading={!r})").format(self.platform, self.threads, self.gil, self.cores,
+                                          self.pinned, self.threading)
 
 
 def _gil():
@@ -86,6 +95,22 @@ def _esp32_cores(machine):
     return 2
 
 
+def _pinned():
+    if MICROPYTHON and sys.platform == "esp32":
+        import os
+        return _esp32_pinned(os.uname().machine)
+    return True
+
+
+def _esp32_pinned(machine):
+    """Whether esp32 firmware runs _thread threads off the loop's core.
+
+    Stock firmware pins them to the loop's core (MP_TASK_COREID). Without the
+    GIL there they only timeslice with the loop, so a GIL-off build needs the
+    mpexec-parallel patch's marker in its board name to count as parallel."""
+    return ESP32_PINNED_MARKER in machine
+
+
 def probe():
     """Capabilities of the running interpreter."""
     threads = _thread is not None
@@ -94,4 +119,5 @@ def probe():
         threads=threads,
         gil=_gil() if threads else True,
         cores=_cores(),
+        pinned=_pinned(),
     )

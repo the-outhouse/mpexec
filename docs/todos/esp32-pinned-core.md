@@ -4,7 +4,8 @@
 [Decision](#decision-2026-11-18)). The patched P4 firmware has run on an Olimex
 ESP32-P4-DevKit (no C6) since 2026-11-15, with Python parallel on both cores
 and a cheap GC lock (allocating jobs scale 1.91×). It passed the long soak.
-Still to do: the `caps.py` marker, and a soak on the P4 + C6 target board
+The `caps.py` marker is done (2026-11-18). Still to do: a soak on the P4 + C6
+target board
 (captured 2026-11-14; port facts checked against MicroPython master the same
 day). Target board: ESP32-P4 + C6 (decided 2026-11-15); d1mini is a curiosity.
 **Firmware:** [../../firmware/esp32-p4/](../../firmware/esp32-p4/README.md)
@@ -71,11 +72,17 @@ loop on core 1, truly parallel.
 
 ## mpexec side
 
-`caps.py` would see `sys.implementation._thread == "unsafe"` and `cores == 2`
-and report **parallel** automatically. But it would say the same for a GIL-off
-build that *didn't* repin the thread. The firmware needs a marker (a frozen
-`mpexec_firmware` module, or a `_thread` attribute added by the patch) so
-`probe()` can tell the two apart. Freeze `lib/mpexec` into the same image.
+`caps.py` sees `sys.implementation._thread == "unsafe"` and `cores == 2`. It
+would say the same for a GIL-off build that *didn't* repin the thread, so
+since 2026-11-18 it also needs the patch's marker: `mpexec parallel` in the
+board name (`os.uname().machine`), giving `Capabilities.pinned`. Without the
+marker, a GIL-off esp32 build reports **timesliced**, because its threads
+share the loop's core. Checked on the Olimex P4: the parallel build reports
+`pinned=True, threading='parallel'`, and the stock machine string has no
+marker (unit test). The Pico 2 still reports `parallel`. A board-name marker
+is enough while the patch is the only build that repins. A `_thread`
+attribute would survive a renamed board, if that ever matters. Freezing
+`lib/mpexec` into the same image is still open.
 
 ## Suggested order
 
@@ -90,7 +97,7 @@ build that *didn't* repin the thread. The firmware needs a marker (a frozen
 3. Soak test: allocation-heavy jobs on both cores with WiFi traffic through
    the C6, for hours.
    This is the real go/no-go.
-4. Only then add the firmware marker to `caps.py`.
+4. Only then add the firmware marker to `caps.py`. (DONE 2026-11-18.)
 5. Optionally, repeat on the d1mini to see what sharing core 0 with the radio
    costs.
 
@@ -187,9 +194,10 @@ Still to do:
 
 - ~~The real soak on the spin-lock build.~~ DONE 2026-11-18, see below and
   [esp32-long-soak.md](esp32-long-soak.md).
-- **Next:** the `caps.py` marker. The `mpexec parallel` board name is a
-  candidate. Today a GIL-off build that didn't repin would also read as
-  `parallel`.
+- ~~The `caps.py` marker.~~ DONE 2026-11-18: the `mpexec parallel` board
+  name, see [mpexec side](#mpexec-side).
+- **Next:** a soak on the P4 + C6 target board, with WiFi traffic through
+  `esp_hosted`.
 
 ## Decision (2026-11-18)
 
