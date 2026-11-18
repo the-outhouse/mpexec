@@ -1,6 +1,6 @@
 # Verify the capability table on real boards
 
-**Status:** in progress: Pico 2 W done 2026-11-14, Pico (RP2040) and ESP32-P4 (stock, no C6) done 2026-11-15, other ESP32s not run (captured 2026-11-14)
+**Status:** in progress: Pico 2 W done 2026-11-14, Pico (RP2040) and ESP32-P4 (stock, no C6) done 2026-11-15, ESP32-C5 (stock) and a classic ESP32 (D1 mini, stock and patched) 2026-11-18. The summary tables and the common soak are in [../boards/README.md](../boards/README.md)
 **Area:** `src/lib/mpexec/caps.py`, `tests/ad-hoc/probe-caps.py`, `src/main.py`
 
 `caps.py` encodes what the port sources say. None of it has been run on
@@ -453,6 +453,39 @@ lan.active(True)   # DHCP; isconnected() after ~2 s
 Run on the patched `mpexec parallel` build, since the LAN driver is the same in
 both builds. It got a DHCP lease in 2 s, and a host ping gave 0% loss and
 1.6 ms average RTT.
+
+## ESP32-C5 run (2026-11-18)
+
+An ESP32-C5NR4 (revision 1.0): one 240 MHz RISC-V core plus an LP core,
+dual-band WiFi 6, 4 MB embedded PSRAM. Stock `ESP32_GENERIC_C5` v1.29.0
+(`firmware/esp32-c5/stock/`, sha256 `24a9d43e…bdc77d0`), erased and flashed at
+0x2000.
+- `probe-caps.py`: machine `ESP32C5 module with ESP32-C5`, `_thread='GIL'`,
+  `Capabilities(..., gil=True, cores=1, pinned=False, threading='timesliced')`.
+  The core count comes from the real machine string. Heap 4.1 MB (PSRAM), so
+  the soak's small-heap profile stays off.
+- `src/main.py` (a job of about 1.26 s):
+
+  | backend | worst loop lag |
+  |---|---|
+  | inline, generator that yields | 14 ms |
+  | **thread (GIL, same core)** | **8 ms** |
+  | inline, plain blocking function | 1,228 ms |
+
+  So on a single core, the thread backend still keeps the loop responsive,
+  and the job takes no longer.
+- WiFi via `long-soak.py`'s new `wifi_up()`. It reads `/wifi.json`, which the
+  host copies from `~/.config/mpexec/wifi.json`, never the repo. It also turns
+  power save off. Connected in 2.8 s at −56 dBm, ping 1.6 ms.
+- Soak, 4 echo clients flat out over WiFi, all five job kinds:
+  `20261118-084311-c5-smoke` (10 min) and `20261118-085337-c5-1h`. The 1 h
+  run: 5,051 jobs (0.3/s per kind), 0 errors, no events, 3 worker restarts,
+  heap floor flat (−0.2 %/h). Echo 196 KB/s, RTT p50/p99 85/219 ms. Heartbeat
+  worst 185 ms, p99 50 ms, 15,701 ticks over 50 ms.
+  The job rate is close to the stock P4's (0.37/s per kind), as expected with
+  a GIL: one interpreter thread runs at a time on either chip. Here the jobs,
+  the echo server and the WiFi stack all share one core, so the heartbeat is
+  worse than on the P4.
 
 ## Questions the run should answer
 
