@@ -16,9 +16,13 @@ Borrow pieces when they're needed:
   there: delete the shadowing `.py`, check the mpy ABI first, and pass `-s` so
   the compile is deterministic.
 - **Stale pruning**, once modules get renamed or removed.
-- **Freeze**, for the esp32 pinned-core firmware
-  ([esp32-pinned-core.md](esp32-pinned-core.md)), or to put `mpexec` in flash
-  on a heap-tight board.
+- ~~**Freeze**~~: not needed here (decided 2026-11-18). The Outhouse
+  Framework's freeze tool freezes mpexec along with the app that uses it, so
+  the two always ship together. Its P4 build must start from the patched
+  source (`firmware/esp32-p4/mpexec-parallel.patch`) and keep `mpexec parallel`
+  in `MICROPY_HW_BOARD_NAME`. That name is the marker `caps.py` checks
+  ([esp32-pinned-core.md](esp32-pinned-core.md#mpexec-side)); without it, the
+  build reads as `timesliced`.
 
 There are no per-board configs, keys or secrets here; mpexec is a library plus
 a demo, so that machinery shouldn't be copied wholesale.

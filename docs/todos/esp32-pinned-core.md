@@ -81,8 +81,10 @@ share the loop's core. Checked on the Olimex P4: the parallel build reports
 `pinned=True, threading='parallel'`, and the stock machine string has no
 marker (unit test). The Pico 2 still reports `parallel`. A board-name marker
 is enough while the patch is the only build that repins. A `_thread`
-attribute would survive a renamed board, if that ever matters. Freezing
-`lib/mpexec` into the same image is still open.
+attribute would survive a renamed board, if that ever matters. mpexec isn't frozen
+here. The Outhouse Framework's freeze tool freezes it with the app, and its P4
+board config must keep the marker in the board name
+([tooling.md](tooling.md)).
 
 ## Suggested order
 
