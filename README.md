@@ -89,4 +89,7 @@ mpremote run tests/ad-hoc/probe-caps.py     # what does this board really offer?
 mpremote run src/main.py                    # the demo, on the board
 ```
 
+Results for every board tested so far, and how to test a new one or give an
+ESP32 its second core, are in [docs/boards/](docs/boards/README.md).
+
 Flashing MicroPython onto a Pico 2 / ESP32 is covered in the Outhouse Framework's README.

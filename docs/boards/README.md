@@ -48,16 +48,49 @@ to each board's heap.
 
 | Board | Firmware | Length | Jobs/h | Errors | Events | Heartbeat worst / p99 | Ticks > 50 ms | Echo KB/s | RTT p50 / p99 | Heap slope |
 |---|---|---|---|---|---|---|---|---|---|---|
-| ESP32-P4 | mpexec parallel | 1 h | *running* | | | | | | | |
-| ESP32-P4 | stock | 1 h | *to run* | | | | | | | |
+| ESP32-P4 | mpexec parallel | 1 h | 153,852 | 0 | none | 71 / 12 ms | 61 | 129.6 | 7.5 / 17.5 ms | +1.2 KB/h (flat) |
+| ESP32-P4 | stock | 1 h | 17,146 | 0 | none | 65 / 7 ms | 57 | 174.8 | 6.3 / 12.4 ms | flat |
 | D1 mini | stock | 10 min smoke | 3,400 | 0 | none | 93 / 35 ms | 62 | 34.1 | 35 / 63 ms | – |
-| D1 mini | stock | 1 h | *running* | | | | | | | |
-| D1 mini | mpexec parallel | 1 h | *to run* | | | | | | | |
+| D1 mini | stock | 1 h | 3,572 | 0 | none | 100 / 36 ms | 419 | 30.0 | 36.6 / 64.8 ms | +2.1 KB/h (rising, not a leak) |
+| D1 mini | mpexec parallel | 1 h | 39,647 | 0 | none | 112 / 47 ms | 651 | 23.3 | 46.2 / 82.9 ms | settles at 71–73 KB, as stock |
 | ESP32-C5 | stock | 1 h | *to run* | | | | | | | |
 | W6100-EVB-Pico2 | WIZnet 1.27 | 1 h | *to run* | | | | | | | |
 
 Events are crashes, hangs and network failures. The go/no-go checks are no
-errors, no events, and a flat heap floor.
+errors, no events, and a flat heap floor. The D1 mini's floor is sampled every
+10 min, and on both firmwares it wanders between 71 and 74 KB. So the harness's
+slope, which leans on the first sample, says "rising" for stock and "falling"
+for patched, and neither is a leak. All runs on 2026-11-18. Logs:
+`soak-logs/20261118-{115637-p4-patched,125721-p4-stock,120050-d1mini-stock,130210-d1mini-patched}-common`.
+
+What it shows, stock against patched, under the same load:
+
+| | ESP32-P4 stock → patched | D1 mini stock → patched |
+|---|---|---|
+| Jobs/h | 17,146 → 153,852 (**9.0×**) | 3,572 → 39,647 (**11.1×**) |
+| Echo | 175 → 130 KB/s (−26 %) | 30.0 → 23.3 KB/s (−22 %) |
+| RTT p50 | 6.3 → 7.5 ms | 36.6 → 46.2 ms |
+| Heartbeat p99 | 7 → 12 ms | 36 → 47 ms |
+| Ticks > 10 ms | 560 → 11,490 | 114,124 → 109,633 |
+| GC stop-the-world, % of time | – → 6.5 % + 3.0 % | – → 6.2 % + 3.6 % |
+
+- **The second core is real throughput.** About 10× the jobs on both chips.
+  That's more than a second core alone would explain, because on stock the
+  worker only runs when the loop hands over the GIL, and the loop is rarely
+  idle.
+- **The loop pays a little for it.** A worker allocating 10× as fast causes
+  about 10× the collections. Each one stops both cores for a few ms (up to
+  3.4 ms on the P4, 13.8 ms on the D1 mini), so echo throughput drops by about
+  a quarter and the tail latency grows. The loop stays responsive: no
+  heartbeat tick is late by more than about 110 ms on either firmware.
+- **On the D1 mini, the loop's lateness is mostly WiFi**, not mpexec. Stock has
+  as many ticks over 10 ms as patched does.
+- Under the heavier default load, which is only possible on the P4, patched
+  beat stock on echo as well (17× the jobs, 15 % more echo). There, stock's
+  GIL hand-overs cost the loop more than the GC stops do.
+
+For a node whose loop must stay quick, keep the jobs' allocation low. An
+allocation-free job causes no collections, so it barely touches the loop.
 
 ## Earlier soaks at each board's own size
 

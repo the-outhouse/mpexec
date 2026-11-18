@@ -34,6 +34,10 @@ host. Pure Python, no build step.
 - `firmware/esp32-p4/` — patch + podman build script for the experimental
   no-GIL ESP32-P4 firmware (`_thread` on core 0). Build cache in `build/`
   (gitignored).
+- `docs/boards/` — the per-board results tables (`README.md`), how to test a
+  new board (`testing.md`, the `--profile common` soak) and how to build the
+  second-core ESP32 firmware (`second-core.md`). Keep the tables current when a
+  board is run.
 - `docs/notes/` — background. `docs/todos/` — one sketch per idea with a
   **Status:** line, indexed in `docs/todos/README.md`.
 
