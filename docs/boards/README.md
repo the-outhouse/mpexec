@@ -21,21 +21,25 @@ backend picks:
 
 | Board | Chip, cores | Python heap free | Network | Firmware | `threading` | Loop lag, thread / blocking | Two-thread speed-up, no-alloc / alloc |
 |---|---|---|---|---|---|---|---|
-| Pico 2 W | RP2350, 2× Arm 150 MHz | 449 KB | WiFi | stock 1.28 | **parallel** | 1 / 1,338 ms | – |
-| W6100-EVB-Pico2 | RP2350, 2× Arm 150 MHz | 457 KB | W6100 Ethernet | WIZnet 1.27 | **parallel** | – | – |
-| Pico | RP2040, 2× M0+ 125 MHz | 238 KB | none | stock 1.27 | **parallel** | 2 / 2,789 ms | – |
+| Pico 2 W | RP2350, 2× Arm 150 MHz | 449 KB | WiFi | stock 1.28 | **parallel** | 1 / 1,338 ms | not run |
+| W6100-EVB-Pico2 | RP2350, 2× Arm 150 MHz | 457 KB | W6100 Ethernet | WIZnet 1.27 | **parallel** | not run | not run |
+| Pico | RP2040, 2× M0+ 125 MHz | 238 KB | none | stock 1.27 | **parallel** | 2 / 2,789 ms | not run |
 | Olimex ESP32-P4-DevKit (no C6) | P4 rev 1.3, 2× RISC-V 400 MHz | 33 MB (PSRAM) | Ethernet | stock 1.29 `PRE_REV3` | timesliced | 11 / 944 ms | 1.00× / 0.99× |
-| | | | | **mpexec parallel** 1.29 | **parallel** | – | 1.99× / 1.91× |
+| Olimex ESP32-P4-DevKit (no C6) | P4 rev 1.3, 2× RISC-V 400 MHz | 33 MB (PSRAM) | Ethernet | **mpexec parallel** 1.29 | **parallel** | 2 / 776 ms | 1.99× / 1.91× |
 | ESP32-C5 dev board | C5, 1× RISC-V 240 MHz | 4.1 MB (PSRAM) | WiFi | stock 1.29 | timesliced | 8 / 1,228 ms | n/a (one core) |
-| D1 mini ESP32 | ESP32-D0WD-V3, 2× Xtensa 240 MHz | 92 KB with WiFi up | WiFi | stock 1.29 | timesliced | – | – |
-| | | | | **mpexec parallel** 1.29 | **parallel** | 10 ms (thread) | 1.38× / 1.71× |
+| D1 mini ESP32 | ESP32-D0WD-V3, 2× Xtensa 240 MHz | 92 KB with WiFi up | WiFi | stock 1.29 | timesliced | 11 / 2,508 ms | 1.00× / 0.99× |
+| D1 mini ESP32 | ESP32-D0WD-V3, 2× Xtensa 240 MHz | 104 KB with WiFi up | WiFi | **mpexec parallel** 1.29 | **parallel** | 10 / 2,257 ms | 1.38× / 1.67–1.71× |
 
-"Loop lag" is `src/main.py`'s worst asyncio lag with a ~1 s CPU-bound job,
+"Loop lag" is `src/main.py`'s worst asyncio lag with a CPU-bound job (about
+1.4 s on the Pico 2, 1 s on the P4, 2.5 s on the D1 mini),
 run on the thread backend or as a plain function on the loop. On esp32,
 about 10 ms of it is asyncio's tick, not the job. "Speed-up" is
 `tests/ad-hoc/parallel-check.py`: two copies of a job at once, against one.
 2.00× is perfect. On the D1 mini, core 0 also runs WiFi, which takes some of
-the gain.
+the gain. "not run" means that test hasn't been done on that board yet
+([testing.md](testing.md), step 3). Free heap is `gc.mem_free()` on a
+fresh boot. On the D1 mini it's taken after WiFi is up, because WiFi takes a
+big share of so small a heap.
 
 ## The common soak
 
@@ -72,7 +76,7 @@ What it shows, stock against patched, under the same load:
 | RTT p50 | 6.3 → 7.5 ms | 36.6 → 46.2 ms |
 | Heartbeat p99 | 7 → 12 ms | 36 → 47 ms |
 | Ticks > 10 ms | 560 → 11,490 | 114,124 → 109,633 |
-| GC stop-the-world, % of time | – → 6.5 % + 3.0 % | – → 6.2 % + 3.6 % |
+| GC stop-the-world, % of time (worker + loop) | none on stock → 6.5 % + 3.0 % | none on stock → 6.2 % + 3.6 % |
 
 - **The second core is real throughput.** About 10× the jobs on both chips.
   That's more than a second core alone would explain, because on stock the
@@ -94,8 +98,8 @@ allocation-free job causes no collections, so it barely touches the loop.
 
 ## Earlier soaks at each board's own size
 
-These used the default profile, so they show each board's stability, not a
-comparison between boards.
+These used the default profile, which sizes the load to the board's heap. So
+they show each board's stability, not a comparison between boards.
 
 | Board | Firmware | Run | Result |
 |---|---|---|---|
@@ -103,7 +107,14 @@ comparison between boards.
 | ESP32-P4 | mpexec parallel | 15 soft + 5 hard resets under traffic | 20 of 20 came back clean |
 | ESP32-C5 | stock | 1 h, 4 clients | 5,051 jobs, 0 errors, no events, heap flat |
 | W6100-EVB-Pico2 | WIZnet 1.27 | 1 h, 1 client | 37,410 jobs, 0 errors, heap flat. With 4 clients the WIZnet firmware stalls the loop for ~10 s, with or without mpexec |
-| D1 mini | either | default load | doesn't fit in 92 KB on either firmware (`MemoryError`), which is why the common profile exists |
+| D1 mini | stock | 1 h, 2 clients, tiny sizes (the common run) | 3,572 jobs, 0 errors, no events, heap floor 71–74 KB |
+| D1 mini | mpexec parallel | 1 h, 2 clients, tiny sizes (the common run) | 39,647 jobs (11× stock), 0 errors, no events, heap floor 71–73 KB |
+
+The D1 mini's own size is the common load, so its rows repeat the common
+runs. The larger load ran out of memory on both firmwares (`MemoryError` on a
+4 KB echo buffer with 1–8 KB messages). Below 200 KB free, `long-soak.py` now
+picks the tiny sizes itself, and the D1 mini needs `--profile common` (or
+`--clients 2 --payload 128 1024`) on the host side too.
 
 ## Known limits
 

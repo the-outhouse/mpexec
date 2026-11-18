@@ -487,6 +487,28 @@ dual-band WiFi 6, 4 MB embedded PSRAM. Stock `ESP32_GENERIC_C5` v1.29.0
   the echo server and the WiFi stack all share one core, so the heartbeat is
   worse than on the P4.
 
+## D1 mini ESP32 run (2026-11-18)
+
+ESP32-D0WD-V3, 2× Xtensa 240 MHz, no PSRAM, WiFi. Stock `ESP32_GENERIC`
+v1.29.0 (`firmware/esp32/stock/`, sha256 `e67ad601…bd95f6`) and the mpexec
+parallel `ESP32_GENERIC` `MPEXEC` build, both at 0x1000. mpremote often can't
+get a raw REPL on this board after a soak, so these were run from the friendly
+REPL over pyserial (`import demo`, `import pcheck`).
+
+| | stock | mpexec parallel |
+|---|---|---|
+| `probe()` | `gil=True, pinned=False`, timesliced | `gil=False, pinned=True`, **parallel** |
+| `main.py` inline generator | 17 ms / 2,716 ms | 19 ms / 2,467 ms |
+| `main.py` thread | 11 ms / 2,657 ms | **10 ms / 2,300 ms** |
+| `main.py` inline blocking | 2,508 ms | 2,257 ms |
+| `parallel-check.py` no-alloc | 1.00× | 1.38× |
+| `parallel-check.py` alloc | 0.99× | 1.67× (1.71× on an earlier run) |
+
+(worst loop lag / job time.) The no-alloc gain is smaller than the P4's
+1.99×, because core 0 also runs the WiFi stack. The patched build is about
+10 % faster single-threaded too, which is as on the P4: the GIL's hand-over
+checks are gone. Soaks: [../boards/README.md](../boards/README.md#the-common-soak).
+
 ## Questions the run should answer
 
 - ~~Is `sys.implementation._thread` really there (MicroPython ≥ 1.21), and are
