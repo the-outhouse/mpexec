@@ -289,7 +289,16 @@ class Node:
                 def read():
                     return round((raw() - 32) / 1.8, 1)
         except (ImportError, AttributeError):
-            read = None                              # no on-chip sensor: a fixed reading
+            read = None
+        if read is None:
+            try:                                     # rp2: the on-chip sensor on ADC 4
+                from machine import ADC
+                adc = ADC(4)
+
+                def read():
+                    return round(27 - (adc.read_u16() * 3.3 / 65535 - 0.706) / 0.001721, 1)
+            except (ImportError, ValueError):
+                read = None                          # no on-chip sensor: a fixed reading
         due = ticks_ms() + TEMP_MS
         while True:
             await asyncio.sleep_ms(TEMP_MS)
@@ -347,9 +356,10 @@ def machine_name():
 
 
 def lan_up():
-    """WiFi when /wifi.json ({"ssid": ..., "key": ...}) exists, else the
-    Olimex ESP32-P4-DevKit's Ethernet. The same as long-soak.py's lan_up()
-    for these two, which can't be imported: importing long_soak runs the soak."""
+    """WiFi when /wifi.json ({"ssid": ..., "key": ...}) exists, else Ethernet:
+    the W6100-EVB-Pico2's W6100 or the Olimex ESP32-P4-DevKit's IP101. The
+    same as long-soak.py's lan_up(), which can't be imported: importing
+    long_soak runs the soak."""
     import network, machine, time
     try:
         with open("/wifi.json") as f:
@@ -361,6 +371,10 @@ def lan_up():
         nic.active(True)
         if not nic.isconnected():
             nic.connect(cfg["ssid"], cfg["key"])
+    elif hasattr(network, "WIZNET6K"):
+        nic = network.WIZNET6K()                 # the board's SPI pins by default
+        nic.active(True)
+        nic.ipconfig(dhcp4=True)
     else:
         nic = network.LAN(mdc=machine.Pin(31), mdio=machine.Pin(52), power=machine.Pin(51),
                           phy_type=network.PHY_IP101, phy_addr=1,
