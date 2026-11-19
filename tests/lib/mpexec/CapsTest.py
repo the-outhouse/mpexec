@@ -34,6 +34,16 @@ class CapabilitiesTest(unittest.TestCase):
         self.assertEqual(NONE, caps.threading)
         self.assertFalse(caps.parallel)
 
+    def test_flag_spins_only_on_rp2350(self):
+        def caps(platform, machine):
+            return Capabilities(platform, threads=True, gil=False, cores=2, machine=machine)
+        self.assertTrue(caps("rp2", "Raspberry Pi Pico 2 W with RP2350").flag_spins)
+        self.assertTrue(caps("rp2", "W6100-EVB-Pico2 with RP2350").flag_spins)
+        self.assertTrue(caps("rp2", "Raspberry Pi Pico 2 W with RP2350-RISCV").flag_spins)
+        self.assertFalse(caps("rp2", "W5500-EVB-Pico with RP2040").flag_spins)
+        self.assertFalse(caps("esp32", "ESP32C5 module with ESP32-C5").flag_spins)
+        self.assertFalse(caps("rp2", "").flag_spins)
+
     def test_probe_on_host(self):
         caps = probe()
         self.assertTrue(caps.threads)
