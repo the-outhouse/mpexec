@@ -6,6 +6,9 @@ AUTO = "auto"
 THREAD = "thread"
 INLINE = "inline"
 
+# How often the pump checks for finished jobs on RP2350 (see Executor).
+RP2350_PUMP_MS = 5
+
 
 class Executor:
     """Offload work from the asyncio loop to the best lane the board has.
@@ -27,10 +30,19 @@ class Executor:
         await ex.stop()
 
     or ``async with Executor() as ex: ...``.
+
+    ``pump_ms`` is how the thread backend hands results back to the loop:
+    ``"auto"`` (default) polls every ``RP2350_PUMP_MS`` on RP2350 and waits on
+    a ``ThreadSafeFlag`` everywhere else; ``None`` forces the flag; a number
+    forces polling at that interval. See ``ThreadBackend``.
     """
 
-    def __init__(self, backend=AUTO, caps=None, allow_timesliced=True, slice_ms=10):
+    def __init__(self, backend=AUTO, caps=None, allow_timesliced=True, slice_ms=10,
+                 pump_ms=AUTO):
         self.caps = caps if caps is not None else probe()
+        if pump_ms == AUTO:
+            pump_ms = RP2350_PUMP_MS if self.caps.flag_spins else None
+        self._pump_ms = pump_ms
         self._backend = self._choose(backend, allow_timesliced, slice_ms)
         self._started = False
 
@@ -41,7 +53,7 @@ class Executor:
         if backend == THREAD:
             if not self.caps.threads:
                 raise RuntimeError("thread backend requested but _thread is unavailable")
-            return ThreadBackend()
+            return ThreadBackend(self._pump_ms)
         if backend == INLINE:
             return InlineBackend(slice_ms)
         raise ValueError("unknown backend {!r}".format(backend))
