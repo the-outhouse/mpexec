@@ -1,4 +1,4 @@
-from .compat import ThreadSafeFlag, _thread, asyncio
+from .compat import ThreadSafeFlag, _thread, asyncio, sleep_ms
 from .job import RUNNING
 from .workqueue import WorkQueue
 
@@ -13,29 +13,48 @@ class ThreadBackend:
     back. A pump task on the loop drains the done-list and resolves each job's
     ``asyncio.Event`` there, so nothing loop-owned is touched from the worker.
 
+    ``pump_ms`` swaps the flag for a timer: while jobs are outstanding the
+    pump checks the done-list every ``pump_ms``, and while none are it sleeps
+    on a loop-side ``asyncio.Event`` that ``submit()`` sets. Nothing of
+    mpexec's is then in asyncio's poll set. That's for RP2350, where a
+    ``ThreadSafeFlag`` there costs core 0 ~50,000 Python ioctl calls a second
+    once a socket is open (``Capabilities.flag_spins``). A result then
+    arrives up to ``pump_ms`` late.
+
     rp2 allows a single extra thread: only one ThreadBackend can be running
     per board, and nothing else may have claimed core 1.
     """
 
     name = "thread"
 
-    def __init__(self):
+    def __init__(self, pump_ms=None):
         if _thread is None:
             raise RuntimeError("_thread is not available on this firmware")
+        self.pump_ms = pump_ms
         self._queue = WorkQueue()
         self._done = []
         self._done_lock = _thread.allocate_lock()
         self._flag = None
+        self._wake = None
+        self._outstanding = 0     # loop side only: submitted, not yet finished
+        self._stopping = False
         self._pump = None
         self._stopped = False
 
     def start(self):
-        self._flag = ThreadSafeFlag()
-        self._pump = asyncio.create_task(self._pump_loop())
+        if self.pump_ms is None:
+            self._flag = ThreadSafeFlag()
+            self._pump = asyncio.create_task(self._pump_loop())
+        else:
+            self._wake = asyncio.Event()
+            self._pump = asyncio.create_task(self._pump_timer())
         _thread.start_new_thread(self._worker, ())
 
     def submit(self, job):
         self._queue.put(job)
+        if self._wake is not None:
+            self._outstanding += 1
+            self._wake.set()
 
     def pending(self):
         return len(self._queue)
@@ -49,23 +68,47 @@ class ThreadBackend:
             job.run()
             with self._done_lock:
                 self._done.append(job)
-            self._flag.set()
+            if self._flag is not None:
+                self._flag.set()
         self._stopped = True
-        self._flag.set()
+        if self._flag is not None:
+            self._flag.set()
+
+    def _drain(self):
+        with self._done_lock:
+            done, self._done = self._done, []
+        for job in done:
+            job._finish()
+        return len(done)
 
     async def _pump_loop(self):
         while True:
             await self._flag.wait()
-            with self._done_lock:
-                done, self._done = self._done, []
-            for job in done:
-                job._finish()
-            if self._stopped:
+            # Read _stopped before draining: the worker sets it after the
+            # last job's append, so a True read means every job is in the list.
+            stopped = self._stopped
+            self._drain()
+            if stopped:
+                return
+
+    async def _pump_timer(self):
+        while True:
+            if not self._outstanding and not self._stopping:
+                self._wake.clear()
+                await self._wake.wait()
+                continue
+            await sleep_ms(self.pump_ms)
+            stopped = self._stopped      # before the drain, as in _pump_loop
+            self._outstanding -= self._drain()
+            if stopped:
                 return
 
     async def stop(self):
         """Run everything already queued, then end the worker (freeing core 1)."""
         self._queue.put(_STOP)
+        if self._wake is not None:
+            self._stopping = True
+            self._wake.set()
         await self._pump
 
 
