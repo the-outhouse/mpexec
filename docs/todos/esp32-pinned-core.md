@@ -230,8 +230,9 @@ echo clients flat out ([esp32-long-soak.md](esp32-long-soak.md#runs)):
 Limits that go with it:
 - **You have to build your own firmware.** The patch is against v1.29.0 only
   (`firmware/esp32/build.sh`), and each MicroPython release needs a rebase.
-  The `gc_alloc()` fix in it is an upstream bug, worth offering upstream on its
-  own.
+  The `gc_alloc()` fix in it is also fixed upstream (micropython#19918,
+  merged 2026-11-18), so drop that hunk when rebasing onto v1.30.0
+  ([../issues/gc-split-heap-auto-lock.md](../issues/gc-split-heap-auto-lock.md)).
 - **Only the P4 without a C6 is tested.** The target P4 + C6 board needs its own
   soak, with WiFi traffic through `esp_hosted`, before it's recommended there.
   Other dual-core chips (ESP32, S3) are untested.

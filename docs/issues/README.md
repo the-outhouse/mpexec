@@ -16,6 +16,12 @@ and `tests/ad-hoc/`; the issue file links to it rather than repeating it.
   flat out and core 1 slows by up to 2.7×. Still in the v1.30.0 nightly, Arm
   and RISC-V. mpexec works around its share (the timer pump). **Status:**
   draft, not filed.
+- [gc-split-heap-auto-lock.md](gc-split-heap-auto-lock.md) — MicroPython,
+  `py/gc.c`: with split-heap-auto and no GIL, growing the heap ran unlocked
+  and then released a GC lock it didn't hold, so both cores could take the
+  same block (the patched P4's start-up Guru Meditation). **Status:** fixed
+  upstream in micropython#19918 (merged 2026-11-18), not by us; drop the
+  patch's own fix when rebasing.
 
 ## Candidates
 

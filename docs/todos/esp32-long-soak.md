@@ -312,7 +312,9 @@ nothing.
 
 The fix (in the patch): call `gc_try_add_heap()` with the GC lock still held,
 and keep holding it through the `continue`. It is released only on the two
-paths that leave the loop. It should go upstream on its own.
+paths that leave the loop. Upstream fixed it the same way, independently, in
+micropython#19918 (merged 2026-11-18, `578d35d4`): see
+[../issues/gc-split-heap-auto-lock.md](../issues/gc-split-heap-auto-lock.md).
 
 Repro: `tests/ad-hoc/grow-race.py` (run after a soft reset). Two threads each
 build a ~6 MB live set of distinct objects, forcing ~10 heap growths while

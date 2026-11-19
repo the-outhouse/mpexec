@@ -79,7 +79,9 @@ All of it is opt-in. A build without the new variant behaves exactly as stock.
 - `py/gc.c` `gc_alloc()`: with `MICROPY_GC_SPLIT_HEAP_AUTO`, adding a heap
   area and the search after it now run with the GC lock held. Upstream they
   ran unlocked and then unlocked a lock they didn't hold, which let two threads
-  take the same block (`tests/ad-hoc/grow-race.py`).
+  take the same block (`tests/ad-hoc/grow-race.py`). Fixed the same way
+  upstream in micropython#19918 (merged 2026-11-18, after the v1.30.0-preview.298
+  nightly): drop this hunk when rebasing onto a version that has it.
 - `mpthreadport.c`, `mpconfigport.h`, `modesp32.c`: `esp32.gc_stop_stats([reset])`
   times each stop-the-world, per core that started the collection. "wait" is
   until every other thread is at a safepoint, "stop" is until they resume. It
