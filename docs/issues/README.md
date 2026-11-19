@@ -23,8 +23,19 @@ and `tests/ad-hoc/`; the issue file links to it rather than repeating it.
   upstream in micropython#19918 (merged 2026-11-18), not by us; drop the
   patch's own fix when rebasing.
 
+- [rp2-lwip-send-stall.md](rp2-lwip-send-stall.md) — MicroPython, rp2: with
+  3+ busy TCP connections a socket write blocks the asyncio loop for ~10 s
+  (lwIP `ERR_MEM` retry plus small pools). Stock 1.28, 1.29 and the 1.30
+  nightly on the Pico 2 W, and WIZnet's 1.27 and 1.29 lwIP builds on the
+  W6100. It was listed here as a WIZnet candidate until 2026-11-19.
+  **Status:** draft, not filed.
+
 ## Candidates
 
-- The W6100-EVB-Pico2's WIZnet v1.27.0 build: 5 TCP sockets at most, and
-  10 s `ERR_MEM` stalls with 4 or more busy connections (`docs/boards/README.md`,
-  "Known limits"). To check on a current WIZnet build before writing it up.
+- WIZnet's TOE build (v1.29.0-WIZnet-timeout, `TOE-W6100_EVB_PICO2`, the
+  chip's own TCP stack): an asyncio server serves only one connection at a
+  time. Other clients connect and get no data, and a closed connection is
+  never seen (the handler count only rises), until the chip's 8 sockets run
+  out and connections are refused. One client gets ~380 KB/s with no
+  stalls. To narrow down to a plain `select.poll` repro before reporting it
+  to WIZnet (`WIZnet-ioNIC/WIZnet-EVB-Pico-micropython`).

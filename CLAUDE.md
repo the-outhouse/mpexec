@@ -17,8 +17,9 @@ In docs, call it "the Outhouse Framework" and don't use relative paths to its
 repo (no `../pico2-boiler`): name its files as "the Outhouse Framework's
 `docs/...`".
 
-Target is MicroPython (1.27 on Pico 2, 1.28 on ESP32); CPython is the dev/test
-host. Pure Python, no build step.
+Target is the latest MicroPython 1.29 on every board (stock v1.29.0, or the
+vendor's newest 1.29 build, such as WIZnet's on its EVB-Pico boards); CPython
+is the dev/test host. Pure Python, no build step.
 
 ## Layout
 
@@ -33,15 +34,16 @@ host. Pure Python, no build step.
   host (`--profile common` for the same load on every board); `sensor-node.py`
   plus `sensor-node-host.py` run the Outhouse handshake crypto blocking or on
   the worker beside a touch/temperature node, `crypto-bench.py` times
-  that crypto under single loads, and `pump-bench.py` compares the thread
-  backend's flag and timer pumps (logs in `tests/ad-hoc/soak-logs/`, gitignored).
+  that crypto under single loads, `pump-bench.py` compares the thread
+  backend's flag and timer pumps, and `echo-stall.py` plus
+  `echo-stall-host.py` reproduce rp2's ~10 s lwIP write stall (logs in `tests/ad-hoc/soak-logs/`, gitignored).
 - `firmware/esp32/` — patch + podman build script for the experimental
   no-GIL "mpexec parallel" firmware (`_thread` on core 0), one `MPEXEC` variant
   per dual-core board (ESP32-P4, classic ESP32). `stock/` holds the stock
   micropython.org images to go back to. Build cache in `build/` (gitignored).
   `firmware/rp2/stock/` holds stock micropython.org rp2 images: the WIZnet
-  RP2040 boards' (W5500 and W5100S EVB-Pico, 1.29) and the Pico 2 W's (1.28,
-  its usual firmware, and 1.29).
+  RP2040 boards' (W5500 and W5100S EVB-Pico, 1.29) and the Pico 2 W's (1.29,
+  the target, and 1.28, for comparisons).
 - `docs/boards/` — the per-board results tables (`README.md`), how to test a
   new board (`testing.md`, the `--profile common` soak) and how to build the
   second-core ESP32 firmware (`second-core.md`). Keep the tables current when a

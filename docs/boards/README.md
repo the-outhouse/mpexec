@@ -245,10 +245,15 @@ picks the tiny sizes itself, and the D1 mini needs `--profile common` (or
 - **Jobs are bytes in, bytes out.** They don't touch hardware, sockets or
   flash, because the network stack stays on the loop's core
   ([../todos/rp2-core1-hazards.md](../todos/rp2-core1-hazards.md)).
-- **The W6100's WIZnet 1.27 firmware**: 5 TCP sockets in all, ~10 s loop
-  stalls with 4 or more busy connections. A firmware limit that affects the
-  Outhouse Framework too. The W5500's stalls weren't tested beyond the
-  2-client soak.
+- **rp2's lwIP stalls the loop for ~10 s with 3 or more busy TCP
+  connections**, and allows 5 at once. It was first seen on the W6100 and
+  blamed on WIZnet's firmware, but the Pico 2 W on WiFi does the same, on
+  stock 1.28, 1.29 and the 1.30 nightly
+  ([../issues/rp2-lwip-send-stall.md](../issues/rp2-lwip-send-stall.md)).
+  It affects the Outhouse Framework on every rp2 board, mpexec or not: keep
+  to 1–2 busy connections and small messages. The W5500 (RP2040) wasn't
+  tested beyond the 2-client soak. The W6100 is now on WIZnet's
+  v1.29.0-WIZnet-timeout lwIP build; the results above are from 1.27.
 - **RP2350 spins core 0 while a socket is open** (the W6100 and the Pico 2 W,
   on 1.27–1.29 and the 1.30 nightly): asyncio's poll stops sleeping, which
   costs power and slows a worker on core 1 by up to 2.7×. RP2040 and ESP32 don't

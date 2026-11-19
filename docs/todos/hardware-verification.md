@@ -165,7 +165,7 @@ time), 120 s per case:
 | 4 × 256 B | clean, worst RTT 0.05 s, loop worst 12 ms |
 | 3 × 2 KB | clean, worst RTT 0.24 s, 72 KB/s each, loop worst 29 ms |
 | 2 × 8 KB | clean, worst RTT 0.36 s, 108 KB/s each, loop worst 61 ms |
-| 4 × 1 KB | 3 of 4 clients couldn't connect (15 s timeout); the 4th ran clean |
+| 4 × 1 KB | 3 of 4 clients couldn't connect (15 s timeout); the 4th ran clean (see the note below the list of settings) |
 
 Having the echo server write in 512-byte chunks (with `drain()` after each)
 made it **worse**, which rules out "the heap is full of bytes":
@@ -189,9 +189,25 @@ Every write takes at least one segment, and an 800-byte MSS splits larger ones.
 Likely, from the code but not proven: once the loop sits in the retry loop,
 nothing reads the sockets. The other clients' data then fills all 16 receive
 buffers, so `wiznet6k_poll()`'s `pbuf_alloc` fails and incoming ACKs are
-dropped. No segment is ever freed until the 10 s run out. The connect
-failures fit the 5-connection limit, with earlier connections still closing
-(the close timeout is also 10 s).
+dropped. No segment is ever freed until the 10 s run out.
+
+**Correction (2026-11-19):** the connect failures came from the bare test's
+echo server, not the firmware. It called `writer.close()` without
+`await writer.wait_closed()`, and on MicroPython `close()` is a no-op, so each
+connection leaked its socket until a garbage collection. With the fix, short
+connections no longer use up the 5 slots, and the listener recovers after
+a 6th connect fails.
+
+**Rechecked 2026-11-19 on current builds** (`tests/ad-hoc/echo-stall.py`):
+the stall isn't WIZnet's. The Pico 2 W on WiFi stalls the same way, on stock
+1.28, 1.29 and the 1.30 nightly, which has upstream's change to the retry
+loop. So do WIZnet's v1.27.0 and v1.29.0 lwIP builds. Results and the report
+to file are in [../issues/rp2-lwip-send-stall.md](../issues/rp2-lwip-send-stall.md).
+WIZnet's v1.29.0-WIZnet-timeout lwIP build (sha256 `0a2a6e6c…09256afad8`)
+no longer prints the spurious `fatal error -5`. Its TOE build (the chip's
+own TCP stack, `4694d10d…a9c42b`) doesn't stall, but serves only one asyncio
+connection at a time ([../issues/README.md](../issues/README.md#candidates)).
+The board is now on the v1.29.0 lwIP build.
 
 For the Outhouse Framework on this firmware:
 - keep to one or two busy TCP connections, and few writes in flight per
