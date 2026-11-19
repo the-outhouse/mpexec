@@ -7,10 +7,9 @@ Ethernet). The data loss was checked on stock v1.29.0 and the nightly, and
 current master has the same code. To file at
 <https://github.com/micropython/micropython/issues>.
 
-This was listed as a WIZnet candidate (`docs/boards/README.md`, "Known
-limits"). Rechecked on 2026-11-19, it turned out to be MicroPython's lwIP
-binding (`extmod/modlwip.c`), which rp2 uses: the Pico 2 W on WiFi stalls
-just like the W6100.
+It's in MicroPython's lwIP binding (`extmod/modlwip.c`), which rp2 uses,
+not in a network driver: the Pico 2 W on WiFi and the W6100 on Ethernet
+behave the same.
 
 There are two problems, in the same function, `lwip_tcp_send()`:
 
@@ -41,14 +40,12 @@ There are two problems, in the same function, `lwip_tcp_send()`:
 
   A firmware with bigger lwIP pools would make the limit less likely to be
   hit (the RP2350 has room for them), but that means building our own.
-- **The limit of 5 connections at once is real** (`MEMP_NUM_TCP_PCB` is 5,
-  and a 6th connect times out), but the listener recovers once one closes.
-  An earlier note blamed a "dead listener" on the firmware. That was the
-  test's own echo server, which called `writer.close()` without
-  `await writer.wait_closed()`: on MicroPython `close()` is a no-op, so each
-  short connection leaked a socket until a garbage collection. The
-  Outhouse Framework's `src/lib/net/streams.py` already awaits
-  `wait_closed()`, and so do mpexec's ad-hoc scripts.
+- **rp2 allows 5 TCP connections at once** (`MEMP_NUM_TCP_PCB`); a 6th
+  connect times out, and the listener recovers once one closes. Closing
+  counts only after `await writer.wait_closed()`: on MicroPython
+  `writer.close()` alone is a no-op, and the socket stays open until a
+  garbage collection. The Outhouse Framework's `src/lib/net/streams.py`
+  already awaits it, and so do mpexec's ad-hoc scripts.
 - **WIZnet's TOE build** (the chip's own TCP stack, no lwIP) has neither
   problem, and pushes ~380 KB/s to one client against lwIP's ~100. But it
   can't serve concurrent connections from asyncio: see

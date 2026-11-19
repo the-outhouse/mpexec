@@ -54,8 +54,8 @@ All of it is opt-in. A build without the new variant behaves exactly as stock.
   locks, delete the worker tasks, wait 2 ticks, then **re-create** the locks
   instead of giving them back. A task running on the other core isn't deleted
   straight away. It runs on until that core yields, and can block on a lock
-  meanwhile. Giving that lock back then wakes a deleted task, which panicked
-  the first version of the patch (`xTaskRemoveFromEventList`, NULL+4).
+  meanwhile. Giving that lock back would then wake a deleted task and panic
+  (`xTaskRemoveFromEventList`, NULL+4).
 - `py/mpconfig.h`, `py/gc.c`: two hooks around the mark phase,
   `MICROPY_GC_HOOK_COLLECT_START()` (GC lock held, nothing marked yet) and
   `MICROPY_GC_HOOK_MARK_DONE()` (before finalisers and the sweep). Both are

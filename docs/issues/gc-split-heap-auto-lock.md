@@ -28,7 +28,7 @@ The GC lock is only real with threads and no GIL. Stock esp32 has a GIL, rp2
 (no GIL) doesn't use split-heap-auto, and webassembly has no threads. So no
 stock build was affected, only builds like mpexec's no-GIL `mpexec parallel`
 firmware. The full story is in
-[../todos/esp32-long-soak.md](../todos/esp32-long-soak.md#start-up-crash-unlocked-heap-growth-2026-11-16).
+[../todos/esp32-long-soak.md](../todos/esp32-long-soak.md#start-up-crash-unlocked-heap-growth).
 
 ## What it means here
 

@@ -248,9 +248,9 @@ picks the tiny sizes itself, and the D1 mini needs `--profile common` (or
 - **rp2's lwIP stalls the loop for ~10 s with 3 or more busy TCP
   connections, then drops the stalled write's data**, and allows 5
   connections at once. The write returns as if it had sent everything, so
-  the peer is left missing up to 2 KB. It was first seen on the W6100 and
-  blamed on WIZnet's firmware, but the Pico 2 W on WiFi does the same, on
-  stock 1.28, 1.29 and the 1.30 nightly
+  the peer is left missing up to 2 KB. It's MicroPython's lwIP binding, not
+  the network driver: the W6100 (WIZnet 1.27 and 1.29) and the Pico 2 W on
+  WiFi (stock 1.28, 1.29 and the 1.30 nightly) behave the same
   ([../issues/rp2-lwip-send-stall.md](../issues/rp2-lwip-send-stall.md)).
   It affects the Outhouse Framework on every rp2 board, mpexec or not: keep
   to 1–2 busy connections and small messages, and frame messages so a lost

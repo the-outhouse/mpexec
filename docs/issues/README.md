@@ -29,8 +29,8 @@ and `tests/ad-hoc/`; the issue file links to it rather than repeating it.
   the full length without sending anything, so the stream silently loses
   those bytes. Stock 1.28, 1.29 and the 1.30 nightly on the Pico 2 W, and
   WIZnet's 1.27 and 1.29 lwIP builds on the W6100; the loss checked on 1.29
-  and the nightly, and the same code is on master. It was listed here as a
-  WIZnet candidate until 2026-11-19. **Status:** draft, not filed.
+  and the nightly, and the same code is on master. **Status:** draft, not
+  filed.
 
 - [wiznet-toe-sockets.md](wiznet-toe-sockets.md) — WIZnet's TOE firmware
   (v1.29.0-WIZnet-timeout, W6100-EVB-Pico2, the chip's own TCP stack):

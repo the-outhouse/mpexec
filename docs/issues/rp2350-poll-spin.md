@@ -10,9 +10,9 @@ To file at <https://github.com/micropython/micropython/issues>.
   not.** Whenever a socket is open, which is always on a node, core 0 runs
   flat out instead of sleeping in asyncio's poll. That costs power, and it
   slows whatever runs on core 1.
-- **mpexec's share is worked around.** Its pump used to wait on a
-  `ThreadSafeFlag`, a Python pollable, so each of those extra passes ran
-  Python. On RP2350 `Executor(pump_ms="auto")` now polls the done-list on a
+- **mpexec's share is worked around.** A pump waiting on a
+  `ThreadSafeFlag`, a Python pollable, runs Python on each of those extra
+  passes. So on RP2350 `Executor(pump_ms="auto")` polls the done-list on a
   5 ms timer instead (`Capabilities.flag_spins`). That roughly halves the
   slowdown (`docs/todos/hardware-verification.md`, the W6100-EVB-Pico2 run).
   What's left is the spin itself, which only a fix in MicroPython removes.

@@ -47,9 +47,8 @@ inline  count_primes_blocking  result=None   job=  1358 ms  worst loop lag= 1338
 `caps.py` needs no changes for this board. Running on core 1 costs no
 throughput (1396 vs 1412 ms). `result=None` on the blocking row is expected:
 the demo's plain-function wrapper throws away the generator's return value.
-This was the stock Pico 2 W 1.28 build, not the WIZnet 1.27 build, so the
-WIZnet question below is still open. `stack_size()` returned 0, meaning the
-port default.
+This is the stock Pico 2 W 1.28 build. `stack_size()` returned 0, meaning
+the port default.
 
 ## Pico (RP2040) run (2026-11-15)
 
@@ -76,13 +75,17 @@ inline  count_primes_blocking  result=None   job=  2811 ms  worst loop lag= 2789
 `caps.py` needs no changes for the RP2040 either. It is about 2× slower than
 the RP2350 on the same job, and has ~238 KB free versus ~449 KB.
 
-## W6100-EVB-Pico2 (2026-11-16)
+## W6100-EVB-Pico2 (2026-11-16 to 2026-11-19)
 
 WIZnet's RP2350 board with a W6100 Ethernet chip, the Outhouse Framework's
-kind of hardware. It shipped running a Pico SDK demo (USB `2e8a:0009`). A
-1200-baud open of `/dev/ttyACM0` dropped it into BOOTSEL without the button.
-From there, WIZnet's `W6100_EVB_PICO2-v1.27.0.uf2` was copied onto the
-`RP2350` drive.
+kind of hardware. It ships running a Pico SDK demo (USB `2e8a:0009`); a
+1200-baud open of the serial port drops it into BOOTSEL without the button,
+and a UF2 goes onto the `RP2350` drive. It runs WIZnet's
+v1.29.0-WIZnet-timeout lwIP build (sha256 `0a2a6e6c…09256afad8`); the
+results below up to the sensor node are from WIZnet's v1.27.0 build.
+WIZnet's TOE build of the same release (the chip's own TCP stack, sha256
+`4694d10d…a9c42b`) can't serve concurrent connections from asyncio
+([../issues/wiznet-toe-sockets.md](../issues/wiznet-toe-sockets.md)).
 
 ```
 implementation : (name='micropython', version=(1, 27, 0, ''), _machine='W6100-EVB-Pico2 with RP2350', _build='W6100_EVB_PICO2', _thread='unsafe')
@@ -90,143 +93,44 @@ uname          : (..., version='v1.27.0-WIZnet on 2025-12-30 (GNU 13.2.1 MinSize
 mem_free       : 456688
 ```
 
-With mpexec deployed, `probe()` gives `Capabilities(platform='rp2',
-threads=True, gil=False, cores=2, threading='parallel')`. The worker runs on
-core 1 and the loop on core 0, as on the Pico 2 W. `gc-race.py churn` ran
-clean for 10 min, then for 12 h overnight: 132,884 worker iterations, 44.4M
-collections, 0 errors, finishing 2026-11-17 (see
-[esp32-long-soak.md](esp32-long-soak.md#first-crash-2026-11-16)). The W6100
-came up on 2026-11-17. `network.WIZNET6K()` with no arguments knows the
-board's SPI pins. `ipconfig(dhcp4=True)` gave an address in about 2 s, and
-the host pinged it at about 1 ms. `long-soak.py`'s `lan_up()` uses this. After
-a soft reset with the interface already active, the driver printed
-`wiznet6k_send_ethernet: fatal error -5` once, and DHCP still worked.
-Pulsing RSTn (GP20) before the constructor didn't stop it. A likelier cause
-is the first frame going out before the freshly reset chip's raw socket is
-open (-5 would be ioLibrary's `SOCKERR_SOCKMODE`); the driver then takes the
-netif down and back up.
+- `probe()` gives `Capabilities(platform='rp2', threads=True, gil=False,
+  cores=2, threading='parallel')`. The worker runs on core 1 and the loop on
+  core 0, as on the Pico 2 W.
+- `gc-race.py churn` ran clean for 12 h: 132,884 worker iterations, 44.4M
+  collections, 0 errors (see
+  [esp32-long-soak.md](esp32-long-soak.md#the-collector-scans-a-running-core)).
+- `network.WIZNET6K()` with no arguments knows the board's SPI pins.
+  `ipconfig(dhcp4=True)` gives an address in about 2 s, and the host pings it
+  at about 1 ms. `long-soak.py`'s `lan_up()` uses this.
+- On 1.27, a soft reset with the interface already active prints
+  `wiznet6k_send_ethernet: fatal error -5` once (ioLibrary's
+  `SOCKERR_SOCKMODE`: socket 0 isn't in MACRAW mode yet when the first frame
+  goes out), and DHCP still works. The v1.29 build doesn't print it.
 
-**Loop stalls under echo traffic (2026-11-17).** With 4 echo clients
-(`long-soak-host.py`, `pico2-smoke` and `pico2-nojobs` logs), the asyncio
-loop stalls for over 10 s every 20–60 s. Each time all 4 clients time out
-together, the heartbeat's worst is 10.4–10.7 s, and echo runs at about
-60–100 KB/s. The host's dock didn't drop. It happens with **no jobs**
-(`{"kinds": []}`, worker idle), so it isn't mpexec's worker. It looks like a
-C-level wait in the WIZnet driver or its lwIP glue on core 0. One bare asyncio
-echo attempt (no mpexec) left the board unresponsive. mpremote couldn't
-interrupt it and it stopped answering ping, so it needed a hard reset.
+**TCP under load: the rp2 lwIP stall.** With 3 or more connections each
+exchanging a few KB, one socket write blocks the loop for 10 s, and then
+returns as if it had sent its bytes when it sent none. It happens with no
+jobs running and on the Pico 2 W over WiFi too, so it's MicroPython's lwIP
+binding, not mpexec or WIZnet. Results, cause and the report to file are in
+[../issues/rp2-lwip-send-stall.md](../issues/rp2-lwip-send-stall.md). For
+the Outhouse Framework on rp2:
+- keep to one or two busy TCP connections, with few writes in flight on
+  each; one large write is better than many small ones (512-byte chunks
+  made the stalls worse, since every write takes a TCP segment from a pool
+  of 32);
+- frame messages with a length and a timeout, so a lost chunk shows up as an
+  error;
+- only a fix upstream, or a firmware built with bigger lwIP pools, removes
+  it.
 
-After the reset, the bare test (asyncio echo server plus a 5 ms heartbeat,
-no mpexec or threads; host clients sending 1–8 KB payloads) reproduced it:
-- 1 client, 60 s: loop worst 1–13 ms, RTT worst 0.31 s, ~66 KB/s.
-- 4 concurrent clients, 120 s: three loop stalls of 10.1–10.8 s, many RTTs of
-  1–2 s, worst 21.5 s; 3 of 4 clients timed out; ~87 KB/s total.
-So it's the WIZnet 1.27 firmware's networking under concurrent connections,
-not mpexec. It also affects the Outhouse Framework on this board whether or
-not it uses mpexec. The ~10 s length suggests a driver timeout. The
-soft-reset `-5` shows up here too, as expected when the chip isn't reset.
+**mpexec soak with 1 client** (`pico2-1c-1h`, `long-soak-host.py
+--clients 1`, small-heap profile), 1 h, clean:
+- 37,410 checked jobs (2.1/s per kind), 0 errors, 3 worker restarts;
+- heap floor flat: 343,680 → 342,816 B, −0.66 %/h;
+- echo about 69 KB/s, RTT p50/p99 66/128 ms, max 568 ms;
+- heartbeat worst 70 ms, p99 44 ms, 648 ticks over 50 ms.
 
-**mpexec soak with 1 client (2026-11-17,** `pico2-1c-smoke`, `pico2-1c-1h`;
-`long-soak-host.py --clients 1`, small-heap profile). The 10 min smoke and the
-1 h run were both clean.
-- 1 h: 37,410 checked jobs (2.1/s per kind), 0 errors, 3 worker restarts.
-- Heap floor flat: 343,680 → 342,816, -0.66 %/h.
-- Echo about 69 KB/s, RTT p50/p99 66/128 ms, max 568 ms.
-- Heartbeat worst 70 ms, p99 44 ms, 648 ticks over 50 ms.
-- 1 NET event, which was the host dock dropping (14:08:49).
-So mpexec's worker on core 1 runs fine beside a WIZnet socket on core 0. The
-limit is the firmware's networking with concurrent connections (above).
-
-**Where the 10 s comes from (2026-11-17).** The W6100 source is the
-`WIZnet-EVB-Pico-micropython` branch of WIZnet-ioNIC's
-`WIZnet-EVB-Pico-micropython` repo (driver `extmod/network_wiznet6k.c`, chip
-library in the `lib/wiznet6k` submodule, upstream ioLibrary_Driver). The board's
-1.27 build is older than that branch: there, a failed send prints `error %d`
-and leaves the netif up. The wait isn't in the driver. It's in
-`extmod/modlwip.c` `lwip_tcp_send()`: when `tcp_write()` returns `ERR_MEM` it
-retries 200 times with `mp_hal_delay_ms(50)` in between, 10 s in all, even on a
-non-blocking socket (its own comment says so). An asyncio `write`/`drain`
-therefore holds the whole loop for up to 10 s. rp2 uses the middle preset in
-`extmod/lwip-include/lwipopts_common.h`:
-- `MEM_SIZE` 8,000 bytes, the lwIP heap shared by every connection;
-- `TCP_SND_BUF` 6,400 bytes per connection;
-- `TCP_MSS` 800, `MEMP_NUM_TCP_SEG` 32;
-- writes are copied into that heap (`TCP_WRITE_FLAG_COPY`).
-So a few connections with several KB each in flight can use up the heap. The
-bare test over the laptop's own port (both boards power-cycled, no `-5` this
-time), 120 s per case:
-
-| clients × payload | result |
-|---|---|
-| 1 × 1–8 KB | clean, worst RTT 0.22 s, 100 KB/s |
-| 2 × 1–8 KB | clean, worst RTT 0.50 s, 77 KB/s each |
-| 3 × 1–8 KB | one 10.0 s loop stall, 1 client timed out |
-| 4 × 1–8 KB | 10.0 and 10.9 s stalls, 2 clients timed out, RTT worst 27.8 s |
-| 4 × 256 B | clean, worst RTT 0.05 s, loop worst 12 ms |
-| 3 × 2 KB | clean, worst RTT 0.24 s, 72 KB/s each, loop worst 29 ms |
-| 2 × 8 KB | clean, worst RTT 0.36 s, 108 KB/s each, loop worst 61 ms |
-| 4 × 1 KB | 3 of 4 clients couldn't connect (15 s timeout); the 4th ran clean (see the note below the list of settings) |
-
-Having the echo server write in 512-byte chunks (with `drain()` after each)
-made it **worse**, which rules out "the heap is full of bytes":
-- 4 × 1–8 KB: 10.0 s and 20.0 s stalls (two retry loops back to back), all
-  clients timed out, about 5 KB/s each;
-- 3 × 1–8 KB: 20.0 s and 11.9 s stalls, and 2 of the 3 couldn't connect.
-
-What fits every case is the **segment count**. The settings (the first from
-`lwipopts_common.h`, the rest lwIP defaults that rp2 doesn't override):
-- `MEMP_NUM_TCP_SEG` = 32: queued TCP segments, shared by **all**
-  connections;
-- `TCP_SND_QUEUELEN` = 4 × 6400 / 800 = 32 per connection, so one connection
-  may take the whole pool;
-- `PBUF_POOL_SIZE` = 16 receive buffers;
-- `MEMP_NUM_TCP_PCB` = 5 connections, closing ones included.
-
-Every write takes at least one segment, and an 800-byte MSS splits larger ones.
-- 4 × 256 B and 3 × 2 KB stay well under 32 segments. 2 × 8 KB is about 22.
-- 3–4 connections with up to 8 KB each go over 32, and so do small chunks.
-
-Likely, from the code but not proven: once the loop sits in the retry loop,
-nothing reads the sockets. The other clients' data then fills all 16 receive
-buffers, so `wiznet6k_poll()`'s `pbuf_alloc` fails and incoming ACKs are
-dropped. No segment is ever freed until the 10 s run out.
-
-**Correction (2026-11-19):** the connect failures came from the bare test's
-echo server, not the firmware. It called `writer.close()` without
-`await writer.wait_closed()`, and on MicroPython `close()` is a no-op, so each
-connection leaked its socket until a garbage collection. With the fix, short
-connections no longer use up the 5 slots, and the listener recovers after
-a 6th connect fails.
-
-**Rechecked 2026-11-19 on current builds** (`tests/ad-hoc/echo-stall.py`):
-the stall isn't WIZnet's. The Pico 2 W on WiFi stalls the same way, on stock
-1.28, 1.29 and the 1.30 nightly, which has upstream's change to the retry
-loop. So do WIZnet's v1.27.0 and v1.29.0 lwIP builds. Results and the report
-to file are in [../issues/rp2-lwip-send-stall.md](../issues/rp2-lwip-send-stall.md).
-WIZnet's v1.29.0-WIZnet-timeout lwIP build (sha256 `0a2a6e6c…09256afad8`)
-no longer prints the spurious `fatal error -5`. Its TOE build (the chip's
-own TCP stack, `4694d10d…a9c42b`) doesn't stall, but serves only one asyncio
-connection at a time ([../issues/wiznet-toe-sockets.md](../issues/wiznet-toe-sockets.md)).
-The board is now on the v1.29.0 lwIP build.
-
-**Timed on 2026-11-19** (Pico 2 W, stock v1.29.0 and the nightly): every
-stall is a single socket `write()` of up to 2 KB taking exactly 10 s, the
-`ERR_MEM` retry's limit in `lwip_tcp_send()`. When that limit runs out, the
-write returns the full length but has sent nothing, so the connection
-silently loses those bytes. Ten 10 s writes in five runs, ten clients short
-by exactly those lengths. Details and the fix are in the same issue file.
-
-For the Outhouse Framework on this firmware:
-- keep to one or two busy TCP connections, and few writes in flight per
-  connection;
-- one large write is better than many small ones;
-- only a firmware rebuild with a bigger `MEMP_NUM_TCP_SEG`, `PBUF_POOL_SIZE`
-  and `MEMP_NUM_TCP_PCB` (or WIZnet's TCP offload stack instead of lwIP)
-  fixes it.
-
-`-5` is ioLibrary's `SOCKERR_SOCKMODE` (`sendto` checks `Sn_MR`): after a soft
-reset, socket 0 isn't in MACRAW mode when the first frame goes out, which
-fits the chip not being reset along with MicroPython.
+So mpexec's worker on core 1 runs fine beside a WIZnet socket on core 0.
 
 **Common runs and the sensor node (2026-11-18).** With mpexec redeployed:
 - `src/main.py`: thread backend worst loop lag 1 ms, blocking 1,320 ms (job
@@ -243,13 +147,14 @@ fits the chip not being reset along with MicroPython.
   heartbeat worst 50–56 ms / p99 26 ms each hour, 1–3 ticks over 50 ms an
   hour, echo ~47 KB/s, RTT p50/p99 15.8/71.5 ms. The floor, sampled every
   10 min, wanders between 399.6 and 409.2 KB with no trend (+430 B/h): flat.
-  Two clients stay under the segment limit above, so no 10 s stalls.
+  Two clients stay under the lwIP stall's threshold, so no 10 s stalls.
 - Sensor node (`sensor-node.py`, W6100 bring-up and the ADC 4 temperature
   sensor added, no touch pad), 12 min per mode, 0 failures: on the worker,
   crypto 3,765 ms per handshake, touch-poll worst 33 ms, hub command RTT p99
   29 ms; blocking, crypto 1,589 ms, touch-poll worst 1,652 ms, RTT p99
   1,271 ms. The node used 4 TCP connections at peak, within the 5 allowed.
-  The worker's crypto is 2.4× slower than blocking, against ~1.1× on the P4.
+  With the `ThreadSafeFlag` pump the worker's crypto was 2.4× slower than
+  blocking, against ~1.1× on the P4; the timer pump below brings it to 1.4×.
 
 **Why the worker's crypto is slow on the W6100 (2026-11-18).** Timed inside
 the worker (`job_ms` in sensor-node's report), the job itself takes 3.5 s in
@@ -304,16 +209,15 @@ What follows:
   Both network drivers (WIZnet over SPI, CYW43 WiFi), every version tried
   (the nightly is v1.30.0-preview.298.g7622af7285, 2026-11-17, sha256
   `b2068d27…f402e1a10` Arm, `21e955b9…f6d205df7` RISC-V) and both of the
-  RP2350's core types spin. RP2040 and ESP32 don't. The Pico 2 W was put back
-  on its 1.28 image afterwards; the stock images are in `firmware/rp2/stock/`
-  (1.28 sha256 `686f0d0b…7300fce4`, 1.29 `c49c7ed9…29c4530e`).
+  RP2350's core types spin. RP2040 and ESP32 don't. The stock images are in
+  `firmware/rp2/stock/` (1.28 sha256 `686f0d0b…7300fce4`, 1.29
+  `c49c7ed9…29c4530e`).
 
-  **The likely cause, from the source** (not tested with a build). An earlier
-  note here blamed the SEV a mutex release sends. That can't be the whole
-  story: the pico-sdk sends that SEV on RP2040 too. And the lwIP lock's mutex
-  (`pendsv_mutex`) leaves it out on purpose, so that the CPU event bit stays
-  clear inside `mp_wfe_or_timeout()`. What differs on RP2350 is the spinlock
-  under the mutex. Because of erratum E2 the pico-sdk uses software spinlocks
+  **The likely cause, from the source** (not tested with a build). The lwIP
+  lock's mutex (`pendsv_mutex`) leaves out the usual SEV on release on
+  purpose, so that the CPU event bit stays clear inside
+  `mp_wfe_or_timeout()`. What differs on RP2350 is the spinlock under the
+  mutex. Because of erratum E2 the pico-sdk uses software spinlocks
   there, and by its own comment taking one "posts an event to the current
   core" (LDAEX/STREX on Arm, `amoor.w.aq` on RISC-V). So each poll of the
   socket sets the event bit, and the next WFE returns at once. RP2040's
@@ -377,12 +281,10 @@ What follows:
   baseline: the same crypto stalls the loop by 1.6 s each time. Logs:
   `soak-logs/20261119-{093418-node-w6100-thread-timerpump,093420-node-pico2w-thread,094647-node-pico2w-blocking}`.
 
-  Reviewing the pump also turned up a stop race in both pumps. The pump
-  checked `_stopped` after draining the done-list, so a last job that landed
-  between the two could be left unresolved. It now reads `_stopped` first.
-  A check that stops right after a burst of 1–8 quick jobs, 150 rounds per
-  pump, left 0 jobs unresolved on both boards. That check doesn't show the
-  race happened before the fix; it was found by reading the code.
+  Both pumps read `_stopped` before draining the done-list, so a last job
+  that lands between the two isn't left unresolved. Stopping right after a
+  burst of 1–8 quick jobs, 150 rounds per pump, left 0 jobs unresolved on
+  both boards.
 
 ## W5500-EVB-Pico-PoE (2026-11-18)
 
@@ -391,10 +293,10 @@ demo (USB `2e8a:000a`); a 1200-baud open dropped it into BOOTSEL. The
 micropython.org builds are in `firmware/rp2/stock/`:
 - `W5500_EVB_PICO-20260824-v1.29.0.uf2`, sha256 `642db4f7…ad51b7637`, the
   right one;
-- `W5100S_EVB_PICO-20260824-v1.29.0.uf2`, sha256 `1d8e0221…c9b8f17`. Flashed
-  by mistake first: `network.WIZNET5K()` hangs in C against a W5500 (nothing
-  printed), the USB stops taking input, and only a power cycle recovers it.
-  Check the chip on the board before picking the build.
+- `W5100S_EVB_PICO-20260824-v1.29.0.uf2`, sha256 `1d8e0221…c9b8f17`, for
+  the W5100S board. Check the chip before picking the build: on a W5500,
+  this one's `network.WIZNET5K()` hangs in C with nothing printed, the USB
+  stops taking input, and only a power cycle recovers it.
 
 ```
 implementation : (name='micropython', version=(1, 29, 0, ''), _machine='W5500-EVB-Pico with RP2040', _mpy=4870, _build='W5500_EVB_PICO', _thread='unsafe')
@@ -727,7 +629,7 @@ REPL over pyserial (`import demo`, `import pcheck`).
 | `main.py` thread | 11 ms / 2,657 ms | **10 ms / 2,300 ms** |
 | `main.py` inline blocking | 2,508 ms | 2,257 ms |
 | `parallel-check.py` no-alloc | 1.00× | 1.38× |
-| `parallel-check.py` alloc | 0.99× | 1.67× (1.71× on an earlier run) |
+| `parallel-check.py` alloc | 0.99× | 1.67–1.71× |
 
 (worst loop lag / job time.) The no-alloc gain is smaller than the P4's
 1.99×, because core 0 also runs the WiFi stack. The patched build is about
@@ -739,7 +641,8 @@ checks are gone. Soaks: [../boards/README.md](../boards/README.md#the-common-soa
 - ~~Is `sys.implementation._thread` really there (MicroPython ≥ 1.21), and are
   the values exactly `"GIL"` / `"unsafe"`?~~ Yes: `"unsafe"` on both Picos,
   `"GIL"` on the P4. The `sys.platform` fallback hasn't been exercised.
-- Does the WIZnet 1.27 build of the Pico 2 firmware include `_thread`?
+- ~~Does the WIZnet 1.27 build of the Pico 2 firmware include `_thread`?~~
+  Yes, `"unsafe"`, and the worker runs on core 1 (W6100-EVB-Pico2 above).
 - ~~On esp32, does a CPU-bound thread job really leave the loop responsive (GIL
   hand-over every few bytecodes), or does FreeRTOS scheduling starve it?~~
   Responsive for pure-Python jobs (11 ms worst lag on the P4, mostly asyncio's

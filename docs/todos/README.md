@@ -9,8 +9,9 @@ become the record), or fold the useful background into `docs/notes/`.
 - [hardware-verification.md](hardware-verification.md) — run
   `tests/ad-hoc/probe-caps.py` and `src/main.py` on each board and confirm what
   `caps.py` assumes (the `sys.implementation._thread` values, core counts, the
-  worker really being on core 1). Pico 2 W, RP2040 and ESP32-P4 (stock)
-  done and match; other ESP32s still to run.
+  worker really being on core 1). Done and matching: Pico 2 W, Pico
+  (RP2040), W6100-EVB-Pico2, W5500-EVB-Pico-PoE, ESP32-P4 (no C6), ESP32-C5
+  and a classic ESP32 (D1 mini). The ESP32-P4 + C6 target is still to run.
 - [rp2-core1-hazards.md](rp2-core1-hazards.md) — what is and isn't safe to do
   from a job on core 1 (shared heap/GC, flash writes, IRQs, WIZnet SPI), and how
   mpexec should guard or document it.
@@ -29,8 +30,8 @@ become the record), or fold the useful background into `docs/notes/`.
   go/no-go soak for the no-GIL P4 build. The shakedown found two crashes, each
   with a repro and a fix in the patch: the collector scanning a running core
   (fixed with cooperative stop-the-world safepoints), and an upstream
-  `gc_alloc()` bug where heap growth runs unlocked. On the fixed build it ran
-  about 22 h clean, with 20 resets under traffic. Against stock: about 17× the
+  `gc_alloc()` bug where heap growth runs unlocked. On the fixed build a 10 h
+  overnight run and 20 resets under traffic were clean. Against stock: about 17× the
   jobs, more echo throughput, and about 1/20 the late heartbeat ticks.
 - [esp32-gc-lock.md](esp32-gc-lock.md) — DONE 2026-11-15: the no-GIL
   firmware's GC lock is now a spinning CAS lock like rp2's, replacing a
