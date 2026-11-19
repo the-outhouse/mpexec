@@ -37,9 +37,11 @@ and `tests/ad-hoc/`; the issue file links to it rather than repeating it.
   `poll()` never wakes on socket events, the listener has no backlog (other
   connects are refused until `accept()` runs), a client's close is never
   seen, `close()` sends no FIN, and a non-blocking listener turns blocking
-  after one accept. That's why an asyncio server on it serves one client at
-  a time, though that one gets ~380 KB/s. Narrowed down with a plain
-  `select.poll` server on 2026-11-19. **Status:** draft, not filed.
+  after one accept; with core 1 running, poll spins instead. That's why an
+  asyncio server on it serves one client at a time, though that one gets
+  ~380 KB/s. `firmware/rp2/wiznet-toe/toe-sockets.patch` fixes all of it
+  (tested on the W6100: 4 clients at ~101 KB/s each, no lost bytes).
+  **Status:** draft, not filed, with a tested patch.
 
 ## Candidates
 

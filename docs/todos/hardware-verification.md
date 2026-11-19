@@ -132,6 +132,13 @@ the Outhouse Framework on rp2:
 
 So mpexec's worker on core 1 runs fine beside a WIZnet socket on core 0.
 
+**Patched TOE firmware** (`firmware/rp2/wiznet-toe/`, 2026-11-19): WIZnet's
+TOE build (TCP on the W6100) with our socket fixes. The common soak, 10 min:
+0 errors, 4.1 jobs/s per kind (lwIP: 2.9), echo 129 KB/s (47.9), RTT p50/p99
+8.1/27.1 ms, heartbeat worst 35 ms, no tick over 50 ms. With 4 clients,
+which stall lwIP: 0 errors, echo 146 KB/s, heartbeat worst 46 ms. Details in
+[../../firmware/rp2/wiznet-toe/README.md](../../firmware/rp2/wiznet-toe/README.md).
+
 **Common runs and the sensor node (2026-11-18).** With mpexec redeployed:
 - `src/main.py`: thread backend worst loop lag 1 ms, blocking 1,320 ms (job
   about 1.37 s).

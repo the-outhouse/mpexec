@@ -395,19 +395,24 @@ def lan_up():
         # W6100 or W5500/W5100S EVB-Pico: the board's SPI pins by default
         nic = (getattr(network, "WIZNET6K", None) or network.WIZNET5K)()
         nic.active(True)
-        nic.ipconfig(dhcp4=True)
+        if hasattr(nic, "ipconfig"):
+            nic.ipconfig(dhcp4=True)
+        else:                            # WIZnet's TOE builds: ifconfig only
+            nic.ifconfig("dhcp")
     else:
         nic = network.LAN(mdc=machine.Pin(31), mdio=machine.Pin(52), power=machine.Pin(51),
                           phy_type=network.PHY_IP101, phy_addr=1,
                           ref_clk=machine.Pin(50), ref_clk_mode=machine.Pin.IN)
         nic.active(True)
+    def addr():
+        return nic.ipconfig("addr4")[0] if hasattr(nic, "ipconfig") else nic.ifconfig()[0]
     for _ in range(300):
-        if nic.isconnected() and nic.ipconfig("addr4")[0] != "0.0.0.0":
+        if nic.isconnected() and addr() != "0.0.0.0":
             try:
                 nic.config(pm=nic.PM_NONE)       # WiFi power save adds tens of ms per packet
             except (AttributeError, ValueError):
                 pass
-            return nic.ipconfig("addr4")[0]
+            return addr()
         time.sleep_ms(100)
     return None
 

@@ -1,0 +1,130 @@
+# WIZnet TOE firmware with working sockets
+
+WIZnet's TOE firmware for its EVB-Pico boards runs TCP on the Ethernet chip
+itself (the TCP offload engine), with no lwIP on the RP2350. One client gets
+~380 KB/s with no loop stalls, against ~100 KB/s and 10 s stalls on lwIP
+([../../../docs/issues/rp2-lwip-send-stall.md](../../../docs/issues/rp2-lwip-send-stall.md)).
+But WIZnet's socket driver can't serve concurrent connections from asyncio
+([../../../docs/issues/wiznet-toe-sockets.md](../../../docs/issues/wiznet-toe-sockets.md)).
+`toe-sockets.patch` fixes that in `extmod/network_wiznet6k.c`.
+
+**Status:** tested on the W6100-EVB-Pico2 (2026-11-19), not yet offered to
+WIZnet. Built from WIZnet's v1.29.0-WIZnet-timeout source (`fix-wiznet-timeout`
+@ `7395f7408`, pico-sdk `98a542c1a`). Other WIZnet boards build the same
+driver but are untested.
+
+## Build and flash
+
+```shell
+firmware/rp2/wiznet-toe/build.sh                 # W6100-EVB-Pico2, patched
+PATCH=0 firmware/rp2/wiznet-toe/build.sh         # the same source unpatched, for comparisons
+BOARD=W5500_EVB_PICO2 firmware/rp2/wiznet-toe/build.sh   # another WIZnet board (untested)
+```
+
+The script needs podman (or `RUNTIME=docker`) and network access. It builds
+the toolchain image from `Containerfile` on first use, fetches WIZnet's
+source into `firmware/rp2/build/wiznet` (gitignored), switches the board to
+TOE (`MICROPY_PY_LWIP 0`), applies the patch, and writes
+`firmware/rp2/build/TOE-<BOARD>-patched.uf2`. A rebuild takes about a minute.
+
+To flash: hold BOOTSEL (or `mpremote bootloader`), and copy the UF2 onto the
+`RP2350` drive. The filesystem is kept. Bring the network up with
+`ifconfig`, since TOE builds have no `ipconfig`:
+
+```python
+import network
+nic = network.WIZNET6K(); nic.active(True); nic.ifconfig("dhcp")
+```
+
+## What the patch changes
+
+All in the TOE half of `extmod/network_wiznet6k.c`; the lwIP build is
+untouched.
+
+- **`poll()` wakes up.** The chip doesn't interrupt in TOE mode, so poll
+  used to notice a socket event only when its own timeout ran out. Each poll
+  of a socket now arms a one-shot 2 ms soft timer (`WIZNET6K_POLL_MS`), whose
+  interrupt ends poll's wait so it reads the chip again. Nothing runs while
+  nobody polls.
+- **No spin with core 1 running.** Every chip access takes MicroPython's
+  atomic section, which with core 1 running is a mutex whose software
+  spinlock sets the CPU event flag on RP2350, so poll's WFE returned at once
+  and it spun (~27,000 passes a second). Each socket's poll result is now
+  read from the chip at most once a millisecond, and cleared when a recv,
+  send, accept or close changes it.
+- **A real backlog.** A listening socket is now a server record (`fileno`
+  64+) that keeps up to `min(backlog, 4)` chip sockets listening on its port
+  (`WIZNET6K_MAX_LISTEN`). `accept()` takes whichever has a connection, and
+  the server tops itself up from free chip sockets. Before, the one
+  listening chip socket became the connection, and every connect until the
+  next `accept()` was refused. A new socket that finds no free chip socket
+  takes back a spare listener.
+- **Readable means what asyncio expects.** A listener is readable as soon
+  as a connection is waiting, even before the client sends anything (before,
+  only once it had sent data). A connection whose peer closed or reset
+  (`SOCK_CLOSE_WAIT`/`SOCK_CLOSED`) is readable, so asyncio's read sees the
+  end of the stream (before, it waited forever).
+- **`close()` sends a FIN** (`Sn_CR_DISCON`) on a connected socket, and the
+  chip socket is freed once the handshake finishes. Before, `Sn_CR_CLOSE`
+  dropped the connection without telling the peer.
+- **A closed socket forgets its chip socket number**, so a second close (the
+  finaliser) or a poll can't touch a chip socket that has been reused.
+  `recv()`/`send()` no longer close the chip socket themselves when the peer
+  goes; `close()` does.
+- **A listener stays non-blocking** after an accept (its timeout used to be
+  reset to blocking when it moved to a new chip socket).
+- **`accept()` returns the peer's port** (`Sn_DPORT`), not the board's.
+- **DNS and DHCP claim a free chip socket** instead of using sockets 2 and 1
+  whatever holds them.
+
+## Results (W6100-EVB-Pico2, 2026-11-19)
+
+The asyncio echo test (`tests/ad-hoc/echo-stall.py`, clients sending 1–8 KB,
+checking every byte), per client:
+
+| clients | lwIP (WIZnet v1.29) | stock TOE | patched TOE |
+|---|---|---|---|
+| 1 | ~100 KB/s | ~380 KB/s | 370–384 KB/s |
+| 2 | ~100 KB/s | 1 served, 1 refused | 201 KB/s |
+| 3 | 10 s stalls, lost bytes | 1 served, 2 refused | 133 KB/s |
+| 4 | 10–20 s stalls, lost bytes | 1 served, 3 refused | 101–104 KB/s, loop worst 17 ms |
+
+- Every byte came back in every patched run, with no write over 500 ms, and
+  the board saw every client close. The same held with no timer task in the
+  loop at all, which on stock TOE never wakes.
+- `tests/ad-hoc/toe-poll.py` (a plain `select.poll` server): 4 clients
+  connecting together are all accepted, a client's close is seen at once,
+  every board-side close reaches the client as end of stream, and 10
+  connections in a row reuse two chip sockets.
+- Up to 8 connections at once (every chip socket, against lwIP's 5). With
+  all 8 in use, DNS and outgoing connects fail with `EMFILE`; with 6 held,
+  an outgoing connection and a DNS lookup worked beside the server.
+- mpexec's soak (`long-soak-host.py --profile common`, worker on core 1,
+  all five job kinds), 10 min each, both with 0 errors and no events:
+
+  | | lwIP (WIZnet 1.27, 1 h) | patched TOE, 2 clients | patched TOE, 4 clients |
+  |---|---|---|---|
+  | jobs/s per kind | 2.9 | 4.1 | 4.0 |
+  | echo | 47.9 KB/s | 129 KB/s | 146 KB/s |
+  | RTT p50 / p99 | 15.7 / 71.7 ms | 8.1 / 27.1 ms | 16.6 / 36.1 ms |
+  | heartbeat worst / p99 | 51 / 26 ms | 35 / 21 ms | 46 / 27 ms |
+  | ticks over 50 ms | 1 | 0 | 0 |
+
+  Logs: `soak-logs/20261119-203206-w6100-toe-patched-common` and
+  `20261119-204210-w6100-toe-patched-4c`. Not yet run for an hour or more.
+- Cost: with a listening socket in the poll set, poll wakes about 1,000
+  times a second while waiting. An allocation-free loop on core 1 runs 1.7 %
+  slower with the socket open, against 25–30 % on stock TOE (which spins).
+
+## Limits
+
+- 8 chip sockets in all, shared by connections, a server's spare
+  listeners, outgoing connections, DNS and DHCP. A node that makes outgoing
+  connections should keep a socket free.
+- 2 KB of chip buffer per socket each way (WIZnet's split of the W6100's
+  16 KB), so one `send()` queues at most 2 KB.
+- Up to 2 ms more latency on a wake-up than an interrupt would give. The
+  chip's INTn pin (GP21 on this board) could make it event-driven, but a
+  socket nobody polls would hold the pin low and hide the others' events.
+- Like WIZnet's driver, not safe to use from two cores at once. mpexec's
+  jobs don't touch sockets anyway.

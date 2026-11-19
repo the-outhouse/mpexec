@@ -257,6 +257,14 @@ picks the tiny sizes itself, and the D1 mini needs `--profile common` (or
   chunk shows up as an error. The W5500 (RP2040) wasn't
   tested beyond the 2-client soak. The W6100 is now on WIZnet's
   v1.29.0-WIZnet-timeout lwIP build; the results above are from 1.27.
+- **On WIZnet boards, the patched TOE firmware avoids lwIP altogether.**
+  `firmware/rp2/wiznet-toe/` builds WIZnet's TOE firmware (TCP on the
+  Ethernet chip) with a patch that makes its sockets work under asyncio. On
+  the W6100, 4 echo clients get ~101 KB/s each with no stalls or lost bytes,
+  one gets ~380 KB/s, and up to 8 connections fit, against lwIP's 5
+  ([../../firmware/rp2/wiznet-toe/README.md](../../firmware/rp2/wiznet-toe/README.md)).
+  WIZnet's own TOE build serves one asyncio client at a time
+  ([../issues/wiznet-toe-sockets.md](../issues/wiznet-toe-sockets.md)).
 - **RP2350 spins core 0 while a socket is open** (the W6100 and the Pico 2 W,
   on 1.27–1.29 and the 1.30 nightly): asyncio's poll stops sleeping, which
   costs power and slows a worker on core 1 by up to 2.7×. RP2040 and ESP32 don't

@@ -45,7 +45,10 @@ is the dev/test host. Pure Python, no build step.
   micropython.org images to go back to. Build cache in `build/` (gitignored).
   `firmware/rp2/stock/` holds stock micropython.org rp2 images: the WIZnet
   RP2040 boards' (W5500 and W5100S EVB-Pico, 1.29) and the Pico 2 W's (1.29,
-  the target, and 1.28, for comparisons).
+  the target, and 1.28, for comparisons). `firmware/rp2/wiznet-toe/` builds
+  WIZnet's TOE firmware (the chip's own TCP stack) with
+  `toe-sockets.patch`, which makes its sockets work under asyncio (podman;
+  `build.sh`, build cache in `firmware/rp2/build/`).
 - `docs/boards/` — the per-board results tables (`README.md`), how to test a
   new board (`testing.md`, the `--profile common` soak) and how to build the
   second-core ESP32 firmware (`second-core.md`). Keep the tables current when a

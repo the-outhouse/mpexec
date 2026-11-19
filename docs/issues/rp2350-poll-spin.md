@@ -49,6 +49,17 @@ The same mutex guards `pendsv_suspend()` everywhere, so any Python pollable
 in the set is polled on every pass. The `ThreadSafeFlag` was one; the
 `Counter` in the reproduction below is another.
 
+**Any pico-sdk mutex does it, not just lwIP's.** WIZnet's TOE firmware has
+no lwIP (the Ethernet chip runs TCP), and spins the same way with a
+listening socket in the poll set: ~27,000 passes a second. But only while a
+thread runs on core 1. Its driver takes MicroPython's atomic section around
+every chip access, and `mp_thread_begin_atomic_section()` is a plain
+interrupt disable until core 1 starts, then
+`recursive_mutex_enter_blocking_and_disable_interrupts()`. With nothing on
+core 1 it doesn't spin (4 passes a second). That fits the spinlock
+explanation, and means the fix belongs below lwIP
+([wiznet-toe-sockets.md](wiznet-toe-sockets.md)).
+
 ## Draft for upstream
 
 Ready to paste. Swap `SSID` and `KEY` for a real network before running it.
@@ -158,6 +169,12 @@ At `7622af7285` with pico-sdk `079c6f39`:
 - So, on our reading, every pass sets the event bit through the spinlock
   itself, and the next WFE returns at once. RP2040's SIO hardware spinlocks
   don't post an event, which would explain why RP2040 sleeps normally.
+- It isn't lwIP-specific. WIZnet's TOE firmware for the W6100-EVB-Pico2
+  (no lwIP; the chip runs TCP) spins the same way, at ~27,000 passes a
+  second with a listening socket, but only once a thread runs on core 1:
+  its driver takes the atomic section around each chip access, and
+  `mp_thread_begin_atomic_section()` only becomes a pico-sdk recursive
+  mutex when core 1 is running. Without a thread: 4 passes a second.
 
 Building with `PICO_USE_SW_SPIN_LOCKS=0` should tell whether that's right,
 though it brings back E2. Another fix might be to give `pendsv_mutex` a

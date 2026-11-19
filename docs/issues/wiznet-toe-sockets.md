@@ -1,88 +1,114 @@
 # WIZnet TOE firmware: poll never wakes, no backlog, closes go unseen
 
-**Status:** draft, not filed (2026-11-19). Found on WIZnet's
+**Status:** draft, not filed (2026-11-19), with a tested patch
+(`firmware/rp2/wiznet-toe/toe-sockets.patch`). Found on WIZnet's
 v1.29.0-WIZnet-timeout TOE build for the W6100-EVB-Pico2
 (`TOE-W6100_EVB_PICO2-v1.29.0-preview.uf2`, sha256 `4694d10d…a9c42b`,
 source `fix-wiznet-timeout` @ `7395f7408`). To file at
 <https://github.com/WIZnet-ioNIC/WIZnet-EVB-Pico-micropython/issues>.
 
 "TOE" builds use the chip's own TCP/IP stack (the TCP offload engine)
-through `extmod/network_wiznet5k.c`'s socket calls, with no lwIP on the
-RP2350. They're fast: an echo to one client ran at ~380 KB/s, against ~100
+through the socket calls in `extmod/network_wiznet6k.c`, with no lwIP on the
+RP2350. They're fast: an echo to one client runs at ~380 KB/s, against ~100
 for the lwIP build, with no loop stalls
-([rp2-lwip-send-stall.md](rp2-lwip-send-stall.md)). But an asyncio server on
-them serves one client at a time and never sees a client leave. A plain
-`select.poll` server (`tests/ad-hoc/toe-poll.py`, with
-`toe-poll-host.py`) splits that into five driver bugs.
+([rp2-lwip-send-stall.md](rp2-lwip-send-stall.md)). But on WIZnet's build an
+asyncio server serves one client at a time and never sees a client leave.
+A plain `select.poll` server (`tests/ad-hoc/toe-poll.py`, with
+`toe-poll-host.py`) splits that into the driver bugs below.
 
 ## What it means here
 
-- **Not usable for the Outhouse Framework's servers as it is**, so the
-  W6100 stays on WIZnet's lwIP build.
-- **It works for one long-lived connection that the client opens and
-  speaks on first**, kept moving by a short periodic task (the 5 ms
-  heartbeat in `echo-stall.py` is what gave ~380 KB/s). Even then a closed
-  peer is never noticed, and the board's own close doesn't tell the peer.
-- **Getting the speed with several clients needs the driver fixed.** The
-  fixes look small (below). Building WIZnet's fork ourselves to try them is
-  the next step if we want TOE.
+- **WIZnet's TOE build isn't usable for the Outhouse Framework's servers.**
+- **The patched build is.** `firmware/rp2/wiznet-toe/` builds WIZnet's
+  source with `toe-sockets.patch`. With it, 4 asyncio clients get
+  ~101 KB/s each (~400 KB/s in all) with the loop's worst lateness at 17 ms,
+  no lost bytes and every close seen, where lwIP stalls for 10 s and drops
+  data. Results are in [its README](../../firmware/rp2/wiznet-toe/README.md#results-w6100-evb-pico2-2026-11-19).
+- **Limits that stay:** 8 chip sockets in all (connections, a server's
+  spare listeners, outgoing connections, DNS and DHCP share them), and 2 KB
+  of chip buffer per socket each way.
 
 ## Findings
 
 From `toe-poll.py` runs on 2026-11-19 (W6100-EVB-Pico2, wired Ethernet), and
-the source at `7395f7408`:
+the source at `7395f7408`. Function names are from `network_wiznet6k.c`,
+which the W6100 boards use; `network_wiznet5k.c` has the same code.
 
 1. **`poll()` doesn't wake when data arrives.** It only notices on its
    timeout, so data waits up to the full timeout: 2 s with `poll(2000)`, and
    20 echoes to one client took 39 s. rp2's `poll` checks each object once,
-   then sleeps in `mp_event_wait_ms()` until something posts an event (in
-   `extmod/modselect.c`). lwIP builds post one from the network interrupt;
-   the TOE build posts nothing. An asyncio loop with no timers would wait
-   forever.
-2. **No backlog: other clients are refused until `accept()` runs.**
-   `wiznet5k_socket_accept()` turns the listening chip socket into the
+   then sleeps in `mp_event_wait_ms()` until an interrupt (in
+   `extmod/modselect.c`). lwIP builds get one from the chip's INTn pin and
+   lwIP's timer; the TOE build sets up neither. An asyncio loop with no
+   timers would wait forever.
+2. **…except that with core 1 running it spins.** Every chip access takes
+   MicroPython's atomic section (`wizchip_cris_enter`). With a thread on
+   core 1, that's a recursive mutex, and on RP2350 the pico-sdk's software
+   spinlock under it sets the CPU event flag, so poll's WFE returns at once.
+   With a listening socket in the poll set, poll then makes ~27,000 passes a
+   second, each reading the chip over SPI, and an allocation-free loop on
+   core 1 runs 25–30 % slower. It's the same mechanism as
+   [rp2350-poll-spin.md](rp2350-poll-spin.md), through a different mutex.
+3. **No backlog: other clients are refused until `accept()` runs.**
+   `wiznet6k_socket_accept()` turns the listening chip socket into the
    connection and only then opens a new listener. Meanwhile the chip has
    nothing listening on the port, so every connect is refused. With 4
    clients connecting together, 3 were refused at once. And the listener
    reads as ready only when it holds received bytes, so a client that
    connects and waits for the server to speak first holds the gap open
    indefinitely.
-3. **A client's close is never seen.** `wiznet5k_socket_ioctl()` reports
+4. **A client's close is never seen.** `wiznet6k_socket_ioctl()` reports
    `POLLIN` only when `Sn_RX_RSR` is non-zero, not in `SOCK_CLOSE_WAIT` or
-   `SOCK_CLOSED`, so the read that would return `b""` never happens. In the
-   runs, a closed client's socket stayed registered with no event for as
-   long as we watched (4–12 s, and for good in the asyncio runs), until the
-   chip's 8 sockets ran out. (`recv()` itself does return `b""` on a closed
-   socket; it's only never called.)
-4. **The board's close doesn't send a FIN.** `close()` goes to ioLibrary's
+   `SOCK_CLOSED`, so the read that would return `b""` never happens. A
+   closed client's socket stays registered with no event, until the chip's 8
+   sockets run out. (`recv()` itself does return `b""` on a closed socket;
+   it's only never called.)
+5. **The board's close doesn't send a FIN.** `close()` goes to ioLibrary's
    `close()`, which issues `Sn_CR_CLOSE` only, and the driver never calls
    `disconnect()` (`Sn_CR_DISCON`). Clients that had sent a final message saw
    either nothing (a 3 s timeout) or a reset, about half each.
-5. **A non-blocking listener turns blocking after the first accept.** The
+6. **A non-blocking listener turns blocking after the first accept.** The
    reopened listener keeps `timeout=0` in the socket object, but its new
    chip socket's entry in `socket_timeout_ms[]` is reset to blocking
-   (`wiznet5k_socket_socket()`), and `accept()` reads the table. A second
+   (`wiznet6k_socket_socket()`), and `accept()` reads the table. A second
    `accept()` with nothing pending blocked for 5.2–6 s until the next
    client, instead of raising `EAGAIN`.
 
-Also, `accept()` returns the board's own port as the peer's
-(`('192.168.1.141', 7008)`): it reads `Sn_PORT`, not `Sn_DPORT`.
+Smaller ones, from the source:
+- `accept()` returns the board's own port as the peer's
+  (`('192.168.1.141', 7008)`): it reads `Sn_PORTR`, not `Sn_DPORTR`.
+- When `recv()` or `send()` finds the peer gone, it closes the chip socket
+  itself but leaves its number in the socket object. The object's own
+  `close()` (or its finaliser) later closes that number again, which by then
+  may belong to another socket; and polling it reads that socket's state.
+- DNS always uses chip socket 2 and DHCP socket 1, whatever holds them.
 
-## Workarounds (untested unless said)
+## The fix
 
-- For 1: keep a short periodic task (2–5 ms) in the asyncio loop, so its
-  poll timeout stays short. Tested: it's what the 5 ms heartbeat did. It
-  costs CPU and adds up to that period to each wake-up.
-- For 2: clients retry refused connects, and speak first.
-- For 3: an idle timeout per connection, or a periodic non-blocking
-  `recv()` probe, which returns `b""` once the peer has gone.
-- For 4: peers need their own idle timeouts.
-- For 5: call `srv.setblocking(False)` again after each `accept()`, which
-  rewrites the table entry for the new chip socket. asyncio's `start_server`
-  doesn't, but only calls `accept()` once poll says ready, so it rarely
-  matters there.
+`firmware/rp2/wiznet-toe/toe-sockets.patch`, in the TOE half of
+`network_wiznet6k.c` only, with the details in
+[its README](../../firmware/rp2/wiznet-toe/README.md#what-the-patch-changes):
+- each poll of a socket arms a 2 ms one-shot soft timer, so poll wakes to
+  re-read the chip (1);
+- each socket's poll result comes from the chip at most once a millisecond,
+  so the passes in between post no event and poll sleeps (2);
+- a listening socket keeps up to `min(backlog, 4)` chip sockets listening on
+  its port, accepts from whichever has a connection, and tops up from free
+  chip sockets (3);
+- a listener is readable once a connection waits, and a connection once its
+  peer has closed or reset (3, 4);
+- `close()` sends a FIN and frees the chip socket when the handshake ends
+  (5);
+- the listener's timeout lives with the server, not a chip socket (6);
+- the smaller ones: `Sn_DPORTR`, a closed socket forgets its number, and DNS
+  and DHCP claim a free chip socket.
+
+Without the patch, workarounds are a short periodic task in the loop (for
+1), clients that retry refused connects and speak first (3), and idle
+timeouts on both sides (4, 5).
 
 ## Draft for WIZnet
+
 
 Ready to paste.
 
@@ -203,30 +229,48 @@ Output (PC, then board):
 With asyncio the effects are: one client served at a time, each wake-up
 delayed to the next timer, and handler tasks that never end.
 
-**Cause, from the source**
+**Cause, from the source** (`extmod/network_wiznet6k.c`; `network_wiznet5k.c` has the same code)
 
 1. rp2's `poll` (`extmod/modselect.c`, the non-POSIX path) checks each
-   object once, then sleeps in `mp_event_wait_ms()`. Nothing in the TOE
-   driver posts an event when the chip has data or a state change. Polling
-   the chip's interrupt status in a soft timer or on the INTn pin, and
-   posting an event, would wake it.
-2. `wiznet5k_socket_accept()` turns the listening chip socket into the
-   connection and opens a new listener only then. Several chip sockets can
-   listen on the same port, so keeping `backlog` of them in `SOCK_LISTEN`
-   would give a real backlog. Readiness of the listener could also be
-   reported on `SOCK_ESTABLISHED`, not on received bytes, so a client that
-   waits for the server to speak first is accepted.
-3. `wiznet5k_socket_ioctl()` sets `MP_STREAM_POLL_RD` only if
-   `getSn_RX_RSR() != 0`. It could also set it (and `MP_STREAM_POLL_HUP`)
-   when `getSn_SR()` is `SOCK_CLOSE_WAIT` or `SOCK_CLOSED`; `recv()` already
-   returns 0 then.
-4. `wiznet5k_socket_close()` calls ioLibrary's `close()` (`Sn_CR_CLOSE`)
-   without `disconnect()` (`Sn_CR_DISCON`) first, so no FIN is sent.
-5. In accept, the new listener's `wiznet5k_socket_socket()` resets
-   `socket_timeout_ms[sn]` to blocking. Copying the old socket's `timeout`
-   into the new entry would keep it non-blocking.
+   object once, then sleeps in `mp_event_wait_ms()` until an interrupt.
+   Nothing in TOE mode interrupts when the chip has data or a state change.
+   (With a thread on core 1 the opposite happens on RP2350: every chip
+   access takes MicroPython's atomic section, a mutex whose software
+   spinlock sets the CPU event flag, so poll spins at ~27,000 passes a
+   second reading the chip.)
+2. `wiznet6k_socket_accept()` turns the listening chip socket into the
+   connection and opens a new listener only then, so there's no backlog.
+3. `wiznet6k_socket_ioctl()` sets `MP_STREAM_POLL_RD` only if
+   `getSn_RX_RSR() != 0`: not for a listener whose socket is
+   `SOCK_ESTABLISHED` with nothing received yet, nor in `SOCK_CLOSE_WAIT` or
+   `SOCK_CLOSED`, where `recv()` would return 0.
+4. `wiznet6k_socket_close()` calls ioLibrary's `close()` (`Sn_CR_CLOSE`)
+   without `disconnect()` (`Sn_CR_DISCON`), so no FIN is sent.
+5. In accept, the new listener's `wiznet6k_socket_socket()` resets
+   `socket_timeout_ms[sn]` to blocking.
 
-And for the peer address, `getSn_DPORT()` rather than `getSn_PORT()`.
+And the peer port is read with `getSn_PORTR()` rather than `getSn_DPORTR()`.
+
+**A patch** against `7395f7408`, tested on a W6100-EVB-Pico2, is attached
+(`toe-sockets.patch`). In the TOE half of `network_wiznet6k.c` only, it:
+- arms a 2 ms one-shot soft timer on each socket poll, so poll wakes to
+  re-read the chip, and reads each socket's state from the chip at most once
+  a millisecond, so poll doesn't spin with core 1 running;
+- keeps up to `min(backlog, 4)` chip sockets listening per listening socket,
+  topped up from free ones;
+- reports a listener readable once a connection waits, and a connection
+  once its peer closed;
+- sends a FIN on close, and frees the chip socket when the handshake ends;
+- keeps the listener's timeout, reports `Sn_DPORTR`, forgets a closed
+  socket's number, and gives DNS and DHCP a free chip socket rather than
+  sockets 2 and 1.
+
+With it, the reproduction above gives: all connects accepted, data noticed
+as it arrives, the real peer ports, `EAGAIN` from the second `accept()`, and
+`a`'s close seen at once. An asyncio echo server with 4 clients sending
+1–8 KB ran at ~101 KB/s per client (~400 KB/s in all) for 2 minutes, with
+every byte returned and every close seen; on the unpatched build 3 of the 4
+are refused.
 
 We're happy to test a branch on a W6100-EVB-Pico2.
 
