@@ -32,19 +32,25 @@ host. Pure Python, no build step.
   `long-soak.py` runs on the board and `long-soak-host.py` drives it from the
   host (`--profile common` for the same load on every board); `sensor-node.py`
   plus `sensor-node-host.py` run the Outhouse handshake crypto blocking or on
-  the worker beside a touch/temperature node, and `crypto-bench.py` times
-  that crypto under single loads (logs in `tests/ad-hoc/soak-logs/`, gitignored).
+  the worker beside a touch/temperature node, `crypto-bench.py` times
+  that crypto under single loads, and `pump-bench.py` compares the thread
+  backend's flag and timer pumps (logs in `tests/ad-hoc/soak-logs/`, gitignored).
 - `firmware/esp32/` — patch + podman build script for the experimental
   no-GIL "mpexec parallel" firmware (`_thread` on core 0), one `MPEXEC` variant
   per dual-core board (ESP32-P4, classic ESP32). `stock/` holds the stock
   micropython.org images to go back to. Build cache in `build/` (gitignored).
-  `firmware/rp2/stock/` holds the WIZnet RP2040 boards' micropython.org images.
+  `firmware/rp2/stock/` holds stock micropython.org rp2 images: the WIZnet
+  RP2040 boards' (W5500 and W5100S EVB-Pico, 1.29) and the Pico 2 W's (1.28,
+  its usual firmware, and 1.29).
 - `docs/boards/` — the per-board results tables (`README.md`), how to test a
   new board (`testing.md`, the `--profile common` soak) and how to build the
   second-core ESP32 firmware (`second-core.md`). Keep the tables current when a
   board is run.
 - `docs/notes/` — background. `docs/todos/` — one sketch per idea with a
-  **Status:** line, indexed in `docs/todos/README.md`.
+  **Status:** line, indexed in `docs/todos/README.md`. `docs/issues/` — bugs in
+  other projects (MicroPython, pico-sdk, vendor firmware) found while testing,
+  one per file with a **Status:** line and the report to file upstream,
+  indexed in `docs/issues/README.md`.
 
 ## Architecture (`src/lib/mpexec/`)
 
@@ -78,13 +84,21 @@ host. Pure Python, no build step.
 - `backends.py` — `ThreadBackend`: one worker thread (core 1 on rp2) fed by
   the `WorkQueue`. Finished jobs go onto a lock-guarded done-list plus one
   `ThreadSafeFlag`. A pump task on the loop resolves each job's `asyncio.Event`,
-  so the worker never touches loop-owned objects. `stop()` queues a sentinel:
+  so the worker never touches loop-owned objects. With `pump_ms` set, the
+  pump instead checks the done-list on that timer while jobs are outstanding,
+  and parks on a loop-side `asyncio.Event` that `submit()` sets when none are,
+  so nothing of mpexec's sits in asyncio's poll set. `stop()` queues a sentinel:
   queued jobs still run, and the thread exits (freeing core 1).
   `InlineBackend` runs jobs one at a time in a loop task.
 - `executor.py` — `Executor(backend="auto"|"thread"|"inline", caps=None,
-  allow_timesliced=True, slice_ms=10)`. `start()` must be called inside the
-  running loop (or use `async with`). `submit()` returns a `Job`; `await
-  run()` returns the result. `caps=` injects a fake board for tests.
+  allow_timesliced=True, slice_ms=10, pump_ms="auto")`. `start()` must be
+  called inside the running loop (or use `async with`). `submit()` returns a
+  `Job`; `await run()` returns the result. `caps=` injects a fake board for
+  tests. `pump_ms="auto"` uses the timer pump (`RP2350_PUMP_MS`, 5 ms) when
+  `caps.flag_spins` (rp2 with RP2350 in `os.uname().machine`, kept in
+  `caps.machine`): there, with a socket open, the loop's poll spins through a
+  `ThreadSafeFlag`'s Python ioctl ~50k times a second and slows core 1 up to
+  2.7× (`docs/todos/hardware-verification.md`).
 
 Constraints that shape the design:
 
