@@ -267,13 +267,30 @@ running ~50k small Python calls a second is what slows core 1.
 
 What follows:
 - It isn't specific to mpexec: any asyncio program with a socket open spins
-  core 0 on this firmware (power, not just speed). It is specific to the
-  W6100's WIZnet 1.27 build, or to RP2350: the same count on the W5500-EVB-Pico
-  (RP2040, stock micropython.org 1.29) stays at ~860 a second with a socket,
-  and its worker crypto is only 21 % slower than blocking. The Pico 2 W (stock
-  1.28, RP2350) is not yet checked; that would tell the two apart.
+  core 0 (power, not just speed). **It's RP2350.** The same count on every
+  board (2026-11-19), with an allocation-free job on the other core timed
+  with a `ThreadSafeFlag` polled, then the flag plus a listening socket:
+
+  | board | chip | firmware | polls/s, no socket → socket | job, flag → flag + socket |
+  |---|---|---|---|---|
+  | W6100-EVB-Pico2 | RP2350 | WIZnet 1.27 | ~850 → ~50,400 | 7.7 → 16.9 s (raw thread) |
+  | Pico 2 W | RP2350 | stock 1.28 | ~850 → ~39,400 | 5.9 → 16.1 s |
+  | Pico 2 W | RP2350 | stock 1.29 | ~850 → ~54,300 | 5.9 → 9.0 s |
+  | W5500-EVB-Pico-PoE | RP2040 | stock 1.29 | ~860 → ~860 | no change |
+  | ESP32-C5 | C5 | stock 1.29 | ~230 → ~200 | 4.8 → 5.1 s |
+
+  Both network drivers (WIZnet over SPI, CYW43 WiFi) and every version
+  tried spin on RP2350; RP2040 and ESP32 don't. That fits the SEV
+  explanation: on RP2350 the pico-sdk's locks are software spinlocks that
+  send SEV on release (the chip's errata E2 rules out the hardware
+  spinlocks), and the core's own SEV wakes its next WFE. Still unproven. The
+  Pico 2 W is the Outhouse Framework's own board, so this matters there
+  whether or not it uses mpexec: core 0 runs flat out whenever a socket is
+  open. Worth an upstream MicroPython issue. The Pico 2 W was put back on its
+  1.28 image afterwards; both images are in `firmware/rp2/stock/`
+  (1.28 sha256 `686f0d0b…7300fce4`, 1.29 `c49c7ed9…29c4530e`).
 - The worker still keeps the loop responsive; only the handshake is slower.
-- A fix on mpexec's side: on rp2, let the pump check the done-list on a short
+- A fix on mpexec's side: on RP2350, let the pump check the done-list on a short
   timer instead of waiting on the `ThreadSafeFlag`, which takes the Python
   object out of the poll set (the "asyncio, no `ThreadSafeFlag`" case above:
   +15 % instead of +120 %), at the cost of a few ms of result latency.
@@ -598,6 +615,13 @@ dual-band WiFi 6, 4 MB embedded PSRAM. Stock `ESP32_GENERIC_C5` v1.29.0
   a GIL: one interpreter thread runs at a time on either chip. Here the jobs,
   the echo server and the WiFi stack all share one core, so the heartbeat is
   worse than on the P4.
+- Common soak (`--profile common`, 2 echo clients, 2026-11-19,
+  `20261119-081526-c5-common`): 11,395 jobs (0.6/s per kind), 0 errors, no
+  events, 3 worker restarts, heap floor flat (4,074,592 → 4,074,480 B,
+  −470 B/h). Echo 70.9 KB/s, RTT p50/p99 15.3/30.8 ms. Heartbeat worst 87 ms,
+  p99 20 ms, 57 ticks over 50 ms. That's about two thirds of the stock P4's
+  jobs (17,146) on one core shared with WiFi, and its heartbeat p99 is the
+  lowest after the P4's.
 
 ## D1 mini ESP32 run (2026-11-18)
 

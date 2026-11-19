@@ -59,7 +59,7 @@ to each board's heap.
 | D1 mini | stock | 10 min smoke | 3,400 | 0 | none | 93 / 35 ms | 62 | 34.1 | 35 / 63 ms | – |
 | D1 mini | stock | 1 h | 3,572 | 0 | none | 100 / 36 ms | 419 | 30.0 | 36.6 / 64.8 ms | +2.1 KB/h (rising, not a leak) |
 | D1 mini | mpexec parallel | 1 h | 39,647 | 0 | none | 112 / 47 ms | 651 | 23.3 | 46.2 / 82.9 ms | settles at 71–73 KB, as stock |
-| ESP32-C5 | stock | 1 h | *to run* | | | | | | | |
+| ESP32-C5 | stock | 1 h | 11,395 | 0 | none | 87 / 20 ms | 57 | 70.9 | 15.3 / 30.8 ms | flat (−0.5 KB/h of 4.07 MB) |
 | W6100-EVB-Pico2 | WIZnet 1.27 | 1 h | 52,485 | 0 | none | 51 / 26 ms | 1 | 47.9 | 15.7 / 71.7 ms | flat: 400–409 KB over 6 h |
 | W5500-EVB-Pico-PoE | stock 1.29 | 1 h | 35,141 | 0 | none | 58 / 31 ms | 8 | 40.4 | 20.3 / 79.1 ms | flat (143 KB) |
 
@@ -71,8 +71,8 @@ for patched, and neither is a leak. The W6100's floor stepped from 408 to
 400 KB in its 1 h run. A 6 h run settled it (2026-11-19,
 `20261118-220252-w6100-common-6h`): the floor wanders between 399.6 and
 409.2 KB with no trend (+430 B/h), with 319,137 jobs, 0 errors, no events,
-heartbeat worst 56 ms, p99 26 ms in every hour. All 1 h runs on 2026-11-18. Logs:
-`soak-logs/20261118-{115637-p4-patched,125721-p4-stock,120050-d1mini-stock,130210-d1mini-patched,193551-w6100,222011-w5500}-common`.
+heartbeat worst 56 ms, p99 26 ms in every hour. The C5's ran on 2026-11-19, the rest on 2026-11-18. Logs:
+`soak-logs/20261118-{115637-p4-patched,125721-p4-stock,120050-d1mini-stock,130210-d1mini-patched,193551-w6100,222011-w5500}-common` and `soak-logs/20261119-081526-c5-common`.
 
 The two WIZnet boards are parallel on stock firmware, since rp2 has no GIL.
 At 150 MHz the W6100-EVB-Pico2 (RP2350) runs 52,485 jobs an hour, a third of
@@ -198,10 +198,10 @@ board crashed.
 - **The crypto takes about 30 % longer on the D1 mini's worker** than when it
   blocks the loop. It shares core 0 with WiFi, or, on stock, takes turns with
   the loop. On the W5500 the job takes 21 % longer. On the W6100 it takes
-  2.3× as long (3.5 s against 1.6 s): with a socket open, the W6100's WIZnet
-  1.27 firmware stops sleeping in asyncio's poll and spins core 0 through
-  mpexec's `ThreadSafeFlag` ~50,000 times a second, which slows core 1. The
-  W5500's stock 1.29 doesn't
+  2.3× as long (3.5 s against 1.6 s): with a socket open, MicroPython on
+  RP2350 stops sleeping in asyncio's poll and spins core 0 through mpexec's
+  `ThreadSafeFlag` ~50,000 times a second, which slows core 1. The Pico 2 W
+  does the same; the RP2040 W5500 and the ESP32s don't
   ([details](../todos/hardware-verification.md)). A slower
   handshake is the right trade on every board, because the node stays
   responsive while it runs.
@@ -241,9 +241,12 @@ picks the tiny sizes itself, and the D1 mini needs `--profile common` (or
   flash, because the network stack stays on the loop's core
   ([../todos/rp2-core1-hazards.md](../todos/rp2-core1-hazards.md)).
 - **The W6100's WIZnet 1.27 firmware**: 5 TCP sockets in all, ~10 s loop
-  stalls with 4 or more busy connections, and a poll that spins core 0 while
-  a socket is open. These are firmware limits that affect the Outhouse
-  Framework too. The W5500's stock micropython.org build doesn't spin; its
-  stalls weren't tested beyond the 2-client soak.
+  stalls with 4 or more busy connections. A firmware limit that affects the
+  Outhouse Framework too. The W5500's stalls weren't tested beyond the
+  2-client soak.
+- **RP2350 spins core 0 while a socket is open** (the W6100 and the Pico 2 W,
+  on 1.27–1.29): asyncio's poll stops sleeping, which costs power and slows a
+  worker on core 1 by up to 2.7×. RP2040 and ESP32 don't
+  ([../todos/hardware-verification.md](../todos/hardware-verification.md)).
 - **The ESP32 mpexec parallel firmware is experimental**: opt-in, and checked
   on the P4 and the D1 mini only.
