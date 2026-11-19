@@ -205,6 +205,118 @@ For the Outhouse Framework on this firmware:
 reset, socket 0 isn't in MACRAW mode when the first frame goes out, which
 fits the chip not being reset along with MicroPython.
 
+**Common runs and the sensor node (2026-11-18).** With mpexec redeployed:
+- `src/main.py`: thread backend worst loop lag 1 ms, blocking 1,320 ms (job
+  about 1.37 s).
+- `parallel-check.py`: no-alloc 935 → 1,061 ms for two (1.76×), alloc
+  2,446 → 2,980 ms (1.64×).
+- `gc-race.py churn`, 300 s: 919 iterations, 0 errors.
+- Common soak (`--profile common`, 2 clients), 10 min smoke then 1 h
+  (`20261118-193551-w6100-common`): 52,485 jobs, 0 errors, no events, 3 worker
+  restarts, heartbeat worst 51 ms / p99 26 ms, one tick over 50 ms, echo
+  47.9 KB/s, RTT p50/p99 15.7/71.7 ms. Heap floor 408, 409, 408, 400, 400 KB.
+  Then 6 h (`20261118-220252-w6100-common-6h`, to 2026-11-19 04:02): 319,137
+  jobs (3.0/s per kind every hour), 0 errors, no events, 23 worker restarts,
+  heartbeat worst 50–56 ms / p99 26 ms each hour, 1–3 ticks over 50 ms an
+  hour, echo ~47 KB/s, RTT p50/p99 15.8/71.5 ms. The floor, sampled every
+  10 min, wanders between 399.6 and 409.2 KB with no trend (+430 B/h): flat.
+  Two clients stay under the segment limit above, so no 10 s stalls.
+- Sensor node (`sensor-node.py`, W6100 bring-up and the ADC 4 temperature
+  sensor added, no touch pad), 12 min per mode, 0 failures: on the worker,
+  crypto 3,765 ms per handshake, touch-poll worst 33 ms, hub command RTT p99
+  29 ms; blocking, crypto 1,589 ms, touch-poll worst 1,652 ms, RTT p99
+  1,271 ms. The node used 4 TCP connections at peak, within the 5 allowed.
+  The worker's crypto is 2.4× slower than blocking, against ~1.1× on the P4.
+
+**Why the worker's crypto is slow on the W6100 (2026-11-18).** Timed inside
+the worker (`job_ms` in sensor-node's report), the job itself takes 3.5 s in
+the node; queueing behind an overlapping handshake adds ~1 s now and then.
+`tests/ad-hoc/crypto-bench.py` times the same job under single loads:
+
+| on core 0 while core 1 runs the job | job |
+|---|---|
+| nothing (job on core 0, blocking) | 1,510 ms |
+| sleeping (raw `_thread`) | 1,526 ms |
+| Python, no allocation | 2,015 ms |
+| Python, allocating | 2,380–2,463 ms |
+| the same, ~60 KB kept live | 2,817 ms |
+| back-to-back `gc.collect()` | never finished (5 min) |
+| mpexec, idle loop / 5 ms heartbeat | 1,519 / 1,706 ms |
+| mpexec, 5 ms heartbeat, network up | 1,726 ms |
+| mpexec, 5 ms heartbeat, **one listening socket** | **3,366 ms** |
+
+So core 1 is as fast as core 0 (both run the same Arm image), and the GC is
+not the cause. One socket in asyncio's poll set is. Narrowed down with an
+allocation-free job on a raw `_thread` (7.7 s alone):
+- raw `ipoll(5)` on a listening socket: 8.2 s;
+- asyncio with a server and no `ThreadSafeFlag`: 8.8 s;
+- raw `ipoll(5)` on the socket **plus a `ThreadSafeFlag`**: 16.9 s. mpexec's
+  pump waits on one, so the loop always has it.
+
+Counting `ioctl` calls on a Python pollable: with no socket in the set it is
+polled ~850 times a second; with one lwIP socket added, **~50,000 times a
+second**, while `ipoll(5)` itself still returns 200 times a second. So
+`poll_set_poll_until_ready_or_timeout()` (extmod/modselect.c) no longer
+sleeps between passes: its `mp_event_wait_ms()` WFE returns at once. Likely
+cause, from the source but not proven: polling an lwIP socket takes and
+releases rp2's lwIP lock (`lwip_lock_acquire` → `pendsv_suspend`, a pico-sdk
+recursive mutex), and the release sends SEV, which sets core 0's own event
+flag, so its next WFE falls straight through. The pass is then a busy loop,
+and every pass calls `ThreadSafeFlag`'s ioctl, which is Python. Core 0
+running ~50k small Python calls a second is what slows core 1.
+
+What follows:
+- It isn't specific to mpexec: any asyncio program with a socket open spins
+  core 0 on this firmware (power, not just speed). It is specific to the
+  W6100's WIZnet 1.27 build, or to RP2350: the same count on the W5500-EVB-Pico
+  (RP2040, stock micropython.org 1.29) stays at ~860 a second with a socket,
+  and its worker crypto is only 21 % slower than blocking. The Pico 2 W (stock
+  1.28, RP2350) is not yet checked; that would tell the two apart.
+- The worker still keeps the loop responsive; only the handshake is slower.
+- A fix on mpexec's side: on rp2, let the pump check the done-list on a short
+  timer instead of waiting on the `ThreadSafeFlag`, which takes the Python
+  object out of the poll set (the "asyncio, no `ThreadSafeFlag`" case above:
+  +15 % instead of +120 %), at the cost of a few ms of result latency.
+
+## W5500-EVB-Pico-PoE (2026-11-18)
+
+WIZnet's RP2040 board with a W5500 and PoE. It shipped running a Pico SDK
+demo (USB `2e8a:000a`); a 1200-baud open dropped it into BOOTSEL. The
+micropython.org builds are in `firmware/rp2/stock/`:
+- `W5500_EVB_PICO-20260824-v1.29.0.uf2`, sha256 `642db4f7…ad51b7637`, the
+  right one;
+- `W5100S_EVB_PICO-20260824-v1.29.0.uf2`, sha256 `1d8e0221…c9b8f17`. Flashed
+  by mistake first: `network.WIZNET5K()` hangs in C against a W5500 (nothing
+  printed), the USB stops taking input, and only a power cycle recovers it.
+  Check the chip on the board before picking the build.
+
+```
+implementation : (name='micropython', version=(1, 29, 0, ''), _machine='W5500-EVB-Pico with RP2040', _mpy=4870, _build='W5500_EVB_PICO', _thread='unsafe')
+mem_free       : 192368
+mpexec caps    : Capabilities(platform='rp2', threads=True, gil=False, cores=2, pinned=True, threading='parallel')
+```
+
+`network.WIZNET5K()` with no arguments knows the pins; DHCP took 2.2 s.
+`long-soak.py`, `sensor-node.py` and `crypto-bench.py` now take either
+WIZnet driver.
+- `src/main.py`: thread backend worst loop lag 1 ms, blocking 2,911 ms (job
+  ~3 s).
+- `parallel-check.py`: no-alloc 1,901 → 1,956 ms for two (1.94×), alloc
+  3,627 → 4,140 ms (1.75×).
+- `gc-race.py churn`, 300 s, `live_n` 250: 1,077 iterations, 0 errors.
+- Common soak, 10 min smoke then 1 h (`20261118-222011-w5500-common`; under
+  200 KB free, so `long-soak.py` picks the tiny sizes): 35,141 jobs, 0 errors,
+  no events, 3 worker restarts, heartbeat worst 58 ms / p99 31 ms, 8 ticks
+  over 50 ms, echo 40.4 KB/s, RTT p50/p99 20.3/79.1 ms, heap floor 143.6 →
+  143.4 KB (flat).
+- Sensor node, 12 min per mode, 0 failures: on the worker, handshake wait
+  4,106 ms (job alone 3,724 ms; 25 of 63 overlapped), touch-poll worst 42 ms,
+  RTT p99 32 ms; blocking, crypto 3,081 ms, touch-poll worst 3,138 ms, RTT
+  p99 2,599 ms.
+- `crypto-bench.py`: blocking 2,864 ms, raw thread 2,903, mpexec with a 5 ms
+  heartbeat 3,313, the same plus one listening socket 3,416 ms. The poll
+  count stays at ~860 a second with a socket open: no spin, unlike the W6100.
+
 ## GC stall between cores (Pico 2 W, 2026-11-14)
 
 `tests/ad-hoc/gc-stall.py`: each core runs a tight loop for 1 s and records its

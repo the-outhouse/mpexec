@@ -391,12 +391,14 @@ def lan_up():
         ip = wifi_up(network, time)
         if ip is not False:
             return ip
-    if hasattr(network, "WIZNET6K"):
-        # W6100-EVB-Pico2 (WIZnet 1.27 build): the default constructor knows
+    wiznet = getattr(network, "WIZNET6K", None) or getattr(network, "WIZNET5K", None)
+    if wiznet:
+        # W6100-EVB-Pico2 (WIZnet 1.27 build, WIZNET6K) and W5500-EVB-Pico
+        # (micropython.org build, WIZNET5K): the default constructor knows
         # the board's SPI pins. DHCP; docs/todos/hardware-verification.md.
-        # After a soft reset the driver prints "wiznet6k_send_ethernet: fatal
-        # error -5" once; DHCP still works.
-        nic = network.WIZNET6K()
+        # After a soft reset the W6100 driver prints "wiznet6k_send_ethernet:
+        # fatal error -5" once; DHCP still works.
+        nic = wiznet()
         nic.active(True)
         nic.ipconfig(dhcp4=True)
         for _ in range(100):

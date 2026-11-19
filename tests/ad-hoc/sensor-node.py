@@ -75,6 +75,12 @@ def peer_key(peer_cert, trust_key, priv, self_id):
                                        self_id, peer_cert["board_id"])
 
 
+def timed_peer_key(*args):
+    t = ticks_ms()
+    k = peer_key(*args)
+    return k, ticks_diff(ticks_ms(), t)
+
+
 # ---- framing (the Outhouse Framework's lib/net/core/frames.py format) ----
 
 async def write_frame(writer, obj):
@@ -132,6 +138,9 @@ class Node:
         self.stats = Stats()
         self.hs = {"dial": [0, 0], "listen": [0, 0]}     # ok, failed
         self.crypto_ms = []        # per handshake, this minute
+        self.job_ms = []           # the job alone, this minute
+        self.inflight = 0
+        self.overlap = 0           # running total
         self.hs_ms = []            # whole handshake, this minute
         self.sent = 0
         self.commands = 0
@@ -148,12 +157,22 @@ class Node:
             self.first_error = {"t": ticks_diff(ticks_ms(), self.t0), "where": where, "exc": repr(e)}
 
     async def crypto(self, peer_cert):
+        """crypto_ms is the handshake's wait for its key, queueing included;
+        job_ms is the job alone, timed where it runs; overlap counts the
+        handshakes that found another one's crypto still running."""
         t = ticks_ms()
-        if MODE == "thread":
-            k = await self.ex.run(peer_key, peer_cert, self.trust, self.priv, self.id)
-        else:
-            k = peer_key(peer_cert, self.trust, self.priv, self.id)
+        if self.inflight:
+            self.overlap += 1
+        self.inflight += 1
+        try:
+            if MODE == "thread":
+                k, ms = await self.ex.run(timed_peer_key, peer_cert, self.trust, self.priv, self.id)
+            else:
+                k, ms = timed_peer_key(peer_cert, self.trust, self.priv, self.id)
+        finally:
+            self.inflight -= 1
         self.crypto_ms.append(ticks_diff(ticks_ms(), t))
+        self.job_ms.append(ms)
         return k
 
     # ---- the handshake, both roles ----
@@ -312,7 +331,8 @@ class Node:
         while True:
             await asyncio.sleep_ms(REPORT_MS)
             r = {"up_s": ticks_diff(ticks_ms(), self.t0) // 1000, "mode": MODE,
-                 "hs": self.hs, "crypto_ms": self.crypto_ms, "hs_ms": self.hs_ms,
+                 "hs": self.hs, "crypto_ms": self.crypto_ms, "job_ms": self.job_ms,
+                 "overlap": self.overlap, "hs_ms": self.hs_ms,
                  "links": len(self.links), "sent": self.sent, "commands": self.commands,
                  "touches": self.touches, "temp": self.temp, "errors": self.errors,
                  "first_error": self.first_error, "mem_free": mem_free(),
@@ -321,7 +341,7 @@ class Node:
             gc.collect()
             r["floor"] = mem_free()
             print("NODE " + json.dumps(r))
-            self.crypto_ms, self.hs_ms = [], []
+            self.crypto_ms, self.job_ms, self.hs_ms = [], [], []
 
     async def guard(self, name, fn):
         while True:
@@ -357,7 +377,7 @@ def machine_name():
 
 def lan_up():
     """WiFi when /wifi.json ({"ssid": ..., "key": ...}) exists, else Ethernet:
-    the W6100-EVB-Pico2's W6100 or the Olimex ESP32-P4-DevKit's IP101. The
+    a WIZnet EVB-Pico's W6100/W5500 or the Olimex ESP32-P4-DevKit's IP101. The
     same as long-soak.py's lan_up(), which can't be imported: importing
     long_soak runs the soak."""
     import network, machine, time
@@ -371,8 +391,9 @@ def lan_up():
         nic.active(True)
         if not nic.isconnected():
             nic.connect(cfg["ssid"], cfg["key"])
-    elif hasattr(network, "WIZNET6K"):
-        nic = network.WIZNET6K()                 # the board's SPI pins by default
+    elif hasattr(network, "WIZNET6K") or hasattr(network, "WIZNET5K"):
+        # W6100 or W5500/W5100S EVB-Pico: the board's SPI pins by default
+        nic = (getattr(network, "WIZNET6K", None) or network.WIZNET5K)()
         nic.active(True)
         nic.ipconfig(dhcp4=True)
     else:

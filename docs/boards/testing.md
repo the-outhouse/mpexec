@@ -15,7 +15,9 @@ with the others. Allow about 2 hours per firmware, most of it the soak.
   and copy it on:
   `mpremote connect PORT cp ~/.config/mpexec/wifi.json :wifi.json`.
   Ethernet boards need a cable in. `long-soak.py`'s `lan_up()` knows the
-  W6100-EVB-Pico2 and the Olimex P4. A new Ethernet board needs its pins
+  WIZnet EVB-Pico boards (`WIZNET6K` or `WIZNET5K`) and the Olimex P4. For a
+  WIZnet board, check the chip printed on it before flashing: the W5100S build
+  hangs on a W5500. A new Ethernet board needs its pins
   added there.
 - Find the port: `ls /dev/ttyACM* /dev/ttyUSB*`. Boards with a USB-serial chip,
   like the D1 mini, show up as `ttyUSB`.
