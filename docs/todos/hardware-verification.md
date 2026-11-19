@@ -257,13 +257,10 @@ Counting `ioctl` calls on a Python pollable: with no socket in the set it is
 polled ~850 times a second; with one lwIP socket added, **~50,000 times a
 second**, while `ipoll(5)` itself still returns 200 times a second. So
 `poll_set_poll_until_ready_or_timeout()` (extmod/modselect.c) no longer
-sleeps between passes: its `mp_event_wait_ms()` WFE returns at once. Likely
-cause, from the source but not proven: polling an lwIP socket takes and
-releases rp2's lwIP lock (`lwip_lock_acquire` → `pendsv_suspend`, a pico-sdk
-recursive mutex), and the release sends SEV, which sets core 0's own event
-flag, so its next WFE falls straight through. The pass is then a busy loop,
-and every pass calls `ThreadSafeFlag`'s ioctl, which is Python. Core 0
-running ~50k small Python calls a second is what slows core 1.
+sleeps between passes: its `mp_event_wait_ms()` WFE returns at once. The
+pass is then a busy loop, and every pass calls `ThreadSafeFlag`'s ioctl,
+which is Python. Core 0 running ~50k small Python calls a second is what
+slows core 1. Why the WFE returns is in "the likely cause" below.
 
 What follows:
 - It isn't specific to mpexec: any asyncio program with a socket open spins
@@ -278,22 +275,91 @@ What follows:
   | Pico 2 W | RP2350 | stock 1.29 | ~850 → ~54,300 | 5.9 → 9.0 s |
   | W5500-EVB-Pico-PoE | RP2040 | stock 1.29 | ~860 → ~860 | no change |
   | ESP32-C5 | C5 | stock 1.29 | ~230 → ~200 | 4.8 → 5.1 s |
+  | Pico 2 W | RP2350 (Arm) | nightly 1.30.0-preview.298 | ~850 → ~59,000 | 5.8 → 8.8 s |
+  | Pico 2 W | RP2350 (RISC-V) | nightly 1.30.0-preview.298 | ~850 → ~63,300 | 5.4 → 9.2 s |
 
-  Both network drivers (WIZnet over SPI, CYW43 WiFi) and every version
-  tried spin on RP2350; RP2040 and ESP32 don't. That fits the SEV
-  explanation: on RP2350 the pico-sdk's locks are software spinlocks that
-  send SEV on release (the chip's errata E2 rules out the hardware
-  spinlocks), and the core's own SEV wakes its next WFE. Still unproven. The
-  Pico 2 W is the Outhouse Framework's own board, so this matters there
-  whether or not it uses mpexec: core 0 runs flat out whenever a socket is
-  open. Worth an upstream MicroPython issue. The Pico 2 W was put back on its
-  1.28 image afterwards; both images are in `firmware/rp2/stock/`
+  Both network drivers (WIZnet over SPI, CYW43 WiFi), every version tried
+  (the nightly is v1.30.0-preview.298.g7622af7285, 2026-11-17, sha256
+  `b2068d27…f402e1a10` Arm, `21e955b9…f6d205df7` RISC-V) and both of the
+  RP2350's core types spin. RP2040 and ESP32 don't. The Pico 2 W was put back
+  on its 1.28 image afterwards; the stock images are in `firmware/rp2/stock/`
   (1.28 sha256 `686f0d0b…7300fce4`, 1.29 `c49c7ed9…29c4530e`).
+
+  **The likely cause, from the source** (not tested with a build). An earlier
+  note here blamed the SEV a mutex release sends. That can't be the whole
+  story: the pico-sdk sends that SEV on RP2040 too. And the lwIP lock's mutex
+  (`pendsv_mutex`) leaves it out on purpose, so that the CPU event bit stays
+  clear inside `mp_wfe_or_timeout()`. What differs on RP2350 is the spinlock
+  under the mutex. Because of erratum E2 the pico-sdk uses software spinlocks
+  there, and by its own comment taking one "posts an event to the current
+  core" (LDAEX/STREX on Arm, `amoor.w.aq` on RISC-V). So each poll of the
+  socket sets the event bit, and the next WFE returns at once. RP2040's
+  hardware spinlocks post no event. The Pico 2 W is the Outhouse Framework's
+  own board, so this matters there whether or not it uses mpexec. The full
+  trail and the report to file are in
+  [../issues/rp2350-poll-spin.md](../issues/rp2350-poll-spin.md).
 - The worker still keeps the loop responsive; only the handshake is slower.
-- A fix on mpexec's side: on RP2350, let the pump check the done-list on a short
-  timer instead of waiting on the `ThreadSafeFlag`, which takes the Python
-  object out of the poll set (the "asyncio, no `ThreadSafeFlag`" case above:
-  +15 % instead of +120 %), at the cost of a few ms of result latency.
+- **Fixed on mpexec's side (2026-11-19): the timer pump.** On RP2350
+  (`Capabilities.flag_spins`), `Executor(pump_ms="auto")` gives the thread
+  backend `pump_ms=5`: while jobs are outstanding the pump checks the
+  done-list every 5 ms, and while none are it parks on a loop-side
+  `asyncio.Event` that `submit()` sets. No `ThreadSafeFlag`, so nothing
+  Python sits in the poll set. `pump_ms=None` forces the flag back. The
+  socket's own spin stays: that's MicroPython's, not mpexec's.
+
+  Allocation-free job on core 1 (3 runs each, all within 0.2 %), the round
+  trip of a trivial job, and the worst gap of a 5 ms heartbeat task:
+
+  | board | pump | job, no socket | job, 1 listening socket | trivial job round trip p50 / max |
+  |---|---|---|---|---|
+  | W6100 (1.27) | flag | 8.15 s | **16.80 s** | 1.5 / 2.0 ms |
+  | W6100 | timer 2 ms | 9.39 s | 10.57 s | 3.8 / 4.0 ms |
+  | W6100 | **timer 5 ms** | 8.59 s | **9.25 s** | 6.9 / 7.3 ms |
+  | W6100 | timer 10 ms | 8.31 s | 8.88 s | 11.3 / 12.6 ms |
+  | Pico 2 W (1.28) | flag | 6.85 s | **16.37 s** | 1.5 / 1.9 ms |
+  | Pico 2 W | timer 2 ms | 8.05 s | 10.23 s | 3.5 / 4.0 ms |
+  | Pico 2 W | **timer 5 ms** | 7.28 s | **8.57 s** | 6.0 / 7.4 ms |
+  | Pico 2 W | timer 10 ms | 6.99 s | 8.21 s | 11.4 / 12.7 ms |
+
+  The heartbeat's worst gap was 12–17 ms in every case. With a socket open,
+  which is how the Outhouse Framework always runs, 5 ms halves the job time
+  (−45 % on the W6100, −48 % on the Pico 2 W) for about 5 ms more latency on
+  each result. Without a socket it costs 5–6 %, because each wake runs the
+  loop. 2 ms wakes too often, and 10 ms gains little more for twice the latency.
+
+  The handshake crypto on the W6100 (`crypto-bench.py`, network up, timer
+  pump; the earlier flag numbers are from the table above): one listening
+  socket **2,026 ms (was 3,366)**, four 2,027 ms. The blocking job takes
+  1,498 ms, so the worker now costs 35 % rather than 125 %. The idle cases
+  cost a little more than before: idle loop 1,698 ms (was 1,519), 5 ms
+  heartbeat 1,823 (was 1,706). The pump table comes from
+  `tests/ad-hoc/pump-bench.py`.
+
+  The sensor node, 12 min in worker mode with the timer pump:
+
+  | | W6100, flag (2026-11-18) | W6100, timer | Pico 2 W, timer | Pico 2 W, blocking |
+  |---|---|---|---|---|
+  | job in the worker, mean | 3,482 ms | **2,219 ms** | 2,302 ms | – |
+  | handshake crypto wait, mean / max | 3,765 / 4,556 ms | **2,522 / 3,437 ms** | 2,848 / 3,416 ms | 1,563 / 1,605 ms |
+  | handshakes, failures | 63, 0 | 66, 0 | 66, 0 | 68, 0 |
+  | heartbeat worst / p99 | 38 / 3 ms | 42 / 4 ms | 33 / 3 ms | 1,613 / 1 ms |
+  | touch worst, polls over 40 ms | 33 ms, 0 | 41 ms, 1 | 33 ms, 0 | 1,611 ms, 68 |
+  | hub command RTT p50 / p99 | 9.4 / 29.0 ms | 9.0 / 17.5 ms | 9.4 / 22.7 ms | 9.5 / 1,304 ms |
+  | longest temperature gap | 1.06 s | 1.05 s | 1.04 s | 2.11 s |
+
+  The job inside the worker is 36 % faster on the W6100. It's now 1.4× the
+  blocking time (1,589 ms there), where before it was 2.2×. The node stays as
+  responsive as before. The wait is longer than the job because handshakes
+  overlap and queue on the one worker. The blocking Pico 2 W column is the
+  baseline: the same crypto stalls the loop by 1.6 s each time. Logs:
+  `soak-logs/20261119-{093418-node-w6100-thread-timerpump,093420-node-pico2w-thread,094647-node-pico2w-blocking}`.
+
+  Reviewing the pump also turned up a stop race in both pumps. The pump
+  checked `_stopped` after draining the done-list, so a last job that landed
+  between the two could be left unresolved. It now reads `_stopped` first.
+  A check that stops right after a burst of 1–8 quick jobs, 150 rounds per
+  pump, left 0 jobs unresolved on both boards. That check doesn't show the
+  race happened before the fix; it was found by reading the code.
 
 ## W5500-EVB-Pico-PoE (2026-11-18)
 

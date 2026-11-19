@@ -202,7 +202,12 @@ board crashed.
   RP2350 stops sleeping in asyncio's poll and spins core 0 through mpexec's
   `ThreadSafeFlag` ~50,000 times a second, which slows core 1. The Pico 2 W
   does the same; the RP2040 W5500 and the ESP32s don't
-  ([details](../todos/hardware-verification.md)). A slower
+  ([details](../todos/hardware-verification.md)). mpexec now avoids the
+  flag on RP2350 (the timer pump, 2026-11-19): the job in the W6100's worker
+  takes 2,219 ms (was 3,482), 1.4× the blocking time, and the handshake wait
+  2,522 ms (was 3,765). On the Pico 2 W it's 2,302 ms against 1,563
+  blocking (`soak-logs/20261119-{093418-node-w6100-thread-timerpump,093420-node-pico2w-thread,094647-node-pico2w-blocking}`).
+  The tables above are from before the fix. A slower
   handshake is the right trade on every board, because the node stays
   responsive while it runs.
 
@@ -245,8 +250,14 @@ picks the tiny sizes itself, and the D1 mini needs `--profile common` (or
   Outhouse Framework too. The W5500's stalls weren't tested beyond the
   2-client soak.
 - **RP2350 spins core 0 while a socket is open** (the W6100 and the Pico 2 W,
-  on 1.27–1.29): asyncio's poll stops sleeping, which costs power and slows a
-  worker on core 1 by up to 2.7×. RP2040 and ESP32 don't
+  on 1.27–1.29 and the 1.30 nightly): asyncio's poll stops sleeping, which
+  costs power and slows a worker on core 1 by up to 2.7×. RP2040 and ESP32 don't
   ([../todos/hardware-verification.md](../todos/hardware-verification.md)).
+  mpexec's share is fixed: on RP2350 the pump polls on a 5 ms timer instead
+  of a `ThreadSafeFlag`, which cuts the slowdown to about 1.1–1.25× for up to
+  ~7 ms more latency per result (`pump_ms=None` restores the flag). The
+  socket's own spin is MicroPython's and stays, still in the v1.30.0 nightly
+  on both Arm and RISC-V. The upstream report is drafted in
+  [../issues/rp2350-poll-spin.md](../issues/rp2350-poll-spin.md).
 - **The ESP32 mpexec parallel firmware is experimental**: opt-in, and checked
   on the P4 and the D1 mini only.
