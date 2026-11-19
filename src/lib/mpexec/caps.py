@@ -33,8 +33,10 @@ ESP32_PINNED_MARKER = "mpexec parallel"
 class Capabilities:
     """What the runtime offers. Plain values so tests can build any board."""
 
-    def __init__(self, platform, threads, gil, cores, pinned=True):
+    def __init__(self, platform, threads, gil, cores, pinned=True, machine=""):
         self.platform = platform
+        # os.uname().machine, "<board> with <mcu>" ("" on CPython).
+        self.machine = machine
         self.threads = threads
         self.gil = gil
         self.cores = cores
@@ -54,10 +56,22 @@ class Capabilities:
     def parallel(self):
         return self.threading == PARALLEL
 
+    @property
+    def flag_spins(self):
+        """Whether a ``ThreadSafeFlag`` in asyncio's poll set is costly here.
+
+        On RP2350, once an lwIP socket is open the loop's poll stops sleeping
+        between passes (its WFE returns at once), so it calls the flag's
+        Python ioctl ~50,000 times a second and slows the other core by up
+        to 2.7x. RP2040 and esp32 don't do this.
+        See docs/todos/hardware-verification.md, the W6100-EVB-Pico2 run."""
+        return self.platform == "rp2" and "RP2350" in self.machine.upper()
+
     def __repr__(self):
         return ("Capabilities(platform={!r}, threads={}, gil={}, cores={}, pinned={}, "
-                "threading={!r})").format(self.platform, self.threads, self.gil, self.cores,
-                                          self.pinned, self.threading)
+                "threading={!r}, machine={!r})").format(self.platform, self.threads, self.gil,
+                                                        self.cores, self.pinned, self.threading,
+                                                        self.machine)
 
 
 def _gil():
@@ -111,6 +125,13 @@ def _esp32_pinned(machine):
     return ESP32_PINNED_MARKER in machine
 
 
+def _machine():
+    if not MICROPYTHON:
+        return ""
+    import os
+    return os.uname().machine
+
+
 def probe():
     """Capabilities of the running interpreter."""
     threads = _thread is not None
@@ -120,4 +141,5 @@ def probe():
         gil=_gil() if threads else True,
         cores=_cores(),
         pinned=_pinned(),
+        machine=_machine(),
     )
