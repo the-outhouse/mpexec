@@ -28,6 +28,13 @@ else:
         return a - b
 
 
+if hasattr(asyncio, "sleep_ms"):
+    sleep_ms = asyncio.sleep_ms
+else:
+    def sleep_ms(ms):
+        return asyncio.sleep(ms / 1000)
+
+
 if hasattr(asyncio, "ThreadSafeFlag"):
     ThreadSafeFlag = asyncio.ThreadSafeFlag
 else:
