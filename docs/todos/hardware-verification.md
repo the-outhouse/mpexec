@@ -209,6 +209,13 @@ own TCP stack, `4694d10d…a9c42b`) doesn't stall, but serves only one asyncio
 connection at a time ([../issues/README.md](../issues/README.md#candidates)).
 The board is now on the v1.29.0 lwIP build.
 
+**Timed on 2026-11-19** (Pico 2 W, stock v1.29.0 and the nightly): every
+stall is a single socket `write()` of up to 2 KB taking exactly 10 s, the
+`ERR_MEM` retry's limit in `lwip_tcp_send()`. When that limit runs out, the
+write returns the full length but has sent nothing, so the connection
+silently loses those bytes. Ten 10 s writes in five runs, ten clients short
+by exactly those lengths. Details and the fix are in the same issue file.
+
 For the Outhouse Framework on this firmware:
 - keep to one or two busy TCP connections, and few writes in flight per
   connection;

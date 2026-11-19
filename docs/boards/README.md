@@ -246,12 +246,15 @@ picks the tiny sizes itself, and the D1 mini needs `--profile common` (or
   flash, because the network stack stays on the loop's core
   ([../todos/rp2-core1-hazards.md](../todos/rp2-core1-hazards.md)).
 - **rp2's lwIP stalls the loop for ~10 s with 3 or more busy TCP
-  connections**, and allows 5 at once. It was first seen on the W6100 and
+  connections, then drops the stalled write's data**, and allows 5
+  connections at once. The write returns as if it had sent everything, so
+  the peer is left missing up to 2 KB. It was first seen on the W6100 and
   blamed on WIZnet's firmware, but the Pico 2 W on WiFi does the same, on
   stock 1.28, 1.29 and the 1.30 nightly
   ([../issues/rp2-lwip-send-stall.md](../issues/rp2-lwip-send-stall.md)).
   It affects the Outhouse Framework on every rp2 board, mpexec or not: keep
-  to 1–2 busy connections and small messages. The W5500 (RP2040) wasn't
+  to 1–2 busy connections and small messages, and frame messages so a lost
+  chunk shows up as an error. The W5500 (RP2040) wasn't
   tested beyond the 2-client soak. The W6100 is now on WIZnet's
   v1.29.0-WIZnet-timeout lwIP build; the results above are from 1.27.
 - **RP2350 spins core 0 while a socket is open** (the W6100 and the Pico 2 W,

@@ -36,7 +36,8 @@ is the dev/test host. Pure Python, no build step.
   the worker beside a touch/temperature node, `crypto-bench.py` times
   that crypto under single loads, `pump-bench.py` compares the thread
   backend's flag and timer pumps, and `echo-stall.py` plus
-  `echo-stall-host.py` reproduce rp2's ~10 s lwIP write stall (logs in `tests/ad-hoc/soak-logs/`, gitignored).
+  `echo-stall-host.py` reproduce rp2's ~10 s lwIP write stall and the bytes
+  it drops (logs in `tests/ad-hoc/soak-logs/`, gitignored).
 - `firmware/esp32/` — patch + podman build script for the experimental
   no-GIL "mpexec parallel" firmware (`_thread` on core 0), one `MPEXEC` variant
   per dual-core board (ESP32-P4, classic ESP32). `stock/` holds the stock
