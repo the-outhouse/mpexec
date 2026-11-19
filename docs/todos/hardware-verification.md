@@ -206,7 +206,7 @@ to file are in [../issues/rp2-lwip-send-stall.md](../issues/rp2-lwip-send-stall.
 WIZnet's v1.29.0-WIZnet-timeout lwIP build (sha256 `0a2a6e6c…09256afad8`)
 no longer prints the spurious `fatal error -5`. Its TOE build (the chip's
 own TCP stack, `4694d10d…a9c42b`) doesn't stall, but serves only one asyncio
-connection at a time ([../issues/README.md](../issues/README.md#candidates)).
+connection at a time ([../issues/wiznet-toe-sockets.md](../issues/wiznet-toe-sockets.md)).
 The board is now on the v1.29.0 lwIP build.
 
 **Timed on 2026-11-19** (Pico 2 W, stock v1.29.0 and the nightly): every

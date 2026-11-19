@@ -52,7 +52,7 @@ There are two problems, in the same function, `lwip_tcp_send()`:
 - **WIZnet's TOE build** (the chip's own TCP stack, no lwIP) has neither
   problem, and pushes ~380 KB/s to one client against lwIP's ~100. But it
   can't serve concurrent connections from asyncio: see
-  [README.md](README.md#candidates).
+  [wiznet-toe-sockets.md](wiznet-toe-sockets.md).
 
 ## Results
 
