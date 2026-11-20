@@ -225,15 +225,21 @@ What follows:
   `firmware/rp2/stock/` (1.28 sha256 `686f0d0b…7300fce4`, 1.29
   `c49c7ed9…29c4530e`).
 
-  **The likely cause, from the source** (not tested with a build). The lwIP
-  lock's mutex (`pendsv_mutex`) leaves out the usual SEV on release on
-  purpose, so that the CPU event bit stays clear inside
-  `mp_wfe_or_timeout()`. What differs on RP2350 is the spinlock under the
-  mutex. Because of erratum E2 the pico-sdk uses software spinlocks
-  there, and by its own comment taking one "posts an event to the current
-  core" (LDAEX/STREX on Arm, `amoor.w.aq` on RISC-V). So each poll of the
-  socket sets the event bit, and the next WFE returns at once. RP2040's
-  hardware spinlocks post no event. The Pico 2 W is the Outhouse Framework's
+  **The cause, confirmed with a build (2026-11-20).** The lwIP lock's mutex
+  (`pendsv_mutex`) leaves out the usual SEV on release on purpose, so that
+  the CPU event bit stays clear inside `mp_wfe_or_timeout()`. What differs
+  on RP2350 is the spinlock under the mutex. Because of erratum E2 the
+  pico-sdk uses software spinlocks there, and by its own comment taking one
+  "posts an event to the current core" (LDAEX/STREX on Arm, `amoor.w.aq` on
+  RISC-V). So each poll of the socket sets the event bit, and the next WFE
+  returns at once. RP2040's hardware spinlocks post no event. WIZnet's v1.29
+  lwIP build for the W6100, rebuilt with `PICO_USE_SW_SPIN_LOCKS=0`
+  (`tests/ad-hoc/poll-spin.py`): ~850 `ioctl`/s with a socket open instead
+  of ~52,500, and the core-1 loop takes 5.8 s with or without the socket
+  (8.4 s on the same source as shipped). `pump-bench.py` on that build: the
+  flag pump's job takes 6.16 s with a socket as without, the 5 ms timer
+  6.27 s (as shipped: flag 8.70 s, timer 6.60 s). So once a fix ships, the
+  flag is the better pump again. The Pico 2 W is the Outhouse Framework's
   own board, so this matters there whether or not it uses mpexec. The full
   trail and the report to file are in
   [../issues/rp2350-poll-spin.md](../issues/rp2350-poll-spin.md).

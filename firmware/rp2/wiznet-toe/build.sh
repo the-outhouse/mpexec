@@ -5,8 +5,13 @@
 #
 #   firmware/rp2/wiznet-toe/build.sh                 # W6100-EVB-Pico2, patched
 #   PATCH=0 firmware/rp2/wiznet-toe/build.sh         # the same source, unpatched
+#   STACK=lwip firmware/rp2/wiznet-toe/build.sh      # WIZnet's lwIP build (no patch)
+#   SW_SPIN_LOCKS=0 ...                               # RP2350 hardware spinlocks
 #
-# The image lands in firmware/rp2/build/TOE-<BOARD>-<patched|stock>.uf2.
+# The image lands in firmware/rp2/build/<TOE|LWIP>-<BOARD>-<patched|stock>[-hwspin].uf2.
+# SW_SPIN_LOCKS=0 builds with PICO_USE_SW_SPIN_LOCKS=0: the SIO spinlocks
+# the pico-sdk avoids on RP2350 because of erratum RP2350-E2. Only for testing
+# docs/issues/rp2350-poll-spin.md.
 #
 # Needs podman (or docker via RUNTIME=docker) and network access. The source
 # is cached in firmware/rp2/build/wiznet, which is gitignored; delete it to
@@ -19,6 +24,8 @@ BRANCH="${BRANCH:-fix-wiznet-timeout}"
 REF="${REF:-7395f74085f9fd49b583985495d1b28de289d987}"   # the v1.29.0-WIZnet-timeout release
 BOARD="${BOARD:-W6100_EVB_PICO2}"
 PATCH="${PATCH:-1}"
+STACK="${STACK:-toe}"
+SW_SPIN_LOCKS="${SW_SPIN_LOCKS:-}"
 RUNTIME="${RUNTIME:-podman}"
 IMAGE="${IMAGE:-mpexec-rp2-build}"
 WORK="$HERE/../build"
@@ -36,13 +43,24 @@ fi
 git -C "$SRC" checkout -q -f "$REF"
 git -C "$SRC" checkout -q -- extmod ports    # drop any earlier patch or TOE edit
 
-# TOE: the board files hard-code lwIP.
-sed -i 's/^set(MICROPY_PY_LWIP 1)/set(MICROPY_PY_LWIP 0)/' "$SRC/ports/rp2/boards/$BOARD/mpconfigboard.cmake"
-grep -q '^set(MICROPY_PY_LWIP 0)' "$SRC/ports/rp2/boards/$BOARD/mpconfigboard.cmake"
+BOARD_CMAKE="$SRC/ports/rp2/boards/$BOARD/mpconfigboard.cmake"
 LABEL=stock
-if [ "$PATCH" = 1 ]; then
-    git -C "$SRC" apply "$HERE/toe-sockets.patch"
-    LABEL=patched
+if [ "$STACK" = toe ]; then
+    # TOE: the board files hard-code lwIP.
+    PREFIX=TOE
+    sed -i 's/^set(MICROPY_PY_LWIP 1)/set(MICROPY_PY_LWIP 0)/' "$BOARD_CMAKE"
+    grep -q '^set(MICROPY_PY_LWIP 0)' "$BOARD_CMAKE"
+    if [ "$PATCH" = 1 ]; then
+        git -C "$SRC" apply "$HERE/toe-sockets.patch"
+        LABEL=patched
+    fi
+else
+    PREFIX=LWIP    # the board as WIZnet ships it; the patch only touches TOE code
+    grep -q '^set(MICROPY_PY_LWIP 1)' "$BOARD_CMAKE"
+fi
+if [ "$SW_SPIN_LOCKS" = 0 ]; then
+    echo 'list(APPEND MICROPY_DEF_BOARD PICO_USE_SW_SPIN_LOCKS=0)' >> "$BOARD_CMAKE"
+    LABEL="$LABEL-hwspin"
 fi
 
 "$RUNTIME" run --rm -v "$SRC:/mp:Z" -e BOARD="$BOARD" "$IMAGE" bash -c '
@@ -50,10 +68,11 @@ fi
     git config --global --add safe.directory "*"
     make -C /mp/mpy-cross -j"$(nproc)" >/dev/null
     make -C /mp/ports/rp2 BOARD="$BOARD" submodules >/dev/null
+    rm -rf /mp/ports/rp2/build-"$BOARD"    # a cached build would keep the old defines
     make -C /mp/ports/rp2 BOARD="$BOARD" -j"$(nproc)" 2>&1 | grep -E "warning|error|Error" | grep -v "^make" || true
 '
 
-OUT="$WORK/TOE-$BOARD-$LABEL.uf2"
+OUT="$WORK/$PREFIX-$BOARD-$LABEL.uf2"
 cp "$SRC/ports/rp2/build-$BOARD/firmware.uf2" "$OUT"
 echo "Built $OUT"
 sha256sum "$OUT"

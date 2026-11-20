@@ -35,7 +35,8 @@ is the dev/test host. Pure Python, no build step.
   plus `sensor-node-host.py` run the Outhouse handshake crypto blocking or on
   the worker beside a touch/temperature node, `crypto-bench.py` times
   that crypto under single loads, `pump-bench.py` compares the thread
-  backend's flag and timer pumps, and `echo-stall.py` plus
+  backend's flag and timer pumps, `poll-spin.py` counts `select.poll`'s
+  passes with a socket open and core 1 idle or busy (the RP2350 spin), and `echo-stall.py` plus
   `echo-stall-host.py` reproduce rp2's ~10 s lwIP write stall and the bytes
   it drops, `toe-poll.py` plus `toe-poll-host.py` take WIZnet's TOE
   build's sockets apart with a plain `select.poll` server (logs in `tests/ad-hoc/soak-logs/`, gitignored).
@@ -47,8 +48,12 @@ is the dev/test host. Pure Python, no build step.
   RP2040 boards' (W5500 and W5100S EVB-Pico, 1.29) and the Pico 2 W's (1.29,
   the target, and 1.28, for comparisons). `firmware/rp2/wiznet-toe/` builds
   WIZnet's TOE firmware (the chip's own TCP stack) with
-  `toe-sockets.patch`, which makes its sockets work under asyncio (podman;
-  `build.sh`, build cache in `firmware/rp2/build/`).
+  `toe-sockets.patch`, which makes its sockets work under asyncio, for any
+  WIZnet board in that source (they all build `network_wiznet6k.c`; tested
+  on the W6100-EVB-Pico2 and W5500-EVB-Pico). `build.sh` also builds the
+  unpatched lwIP firmware (`STACK=lwip`) and RP2350 hardware-spinlock
+  variants (`SW_SPIN_LOCKS=0`, for testing only) (podman; build cache in
+  `firmware/rp2/build/`).
 - `docs/boards/` — the per-board results tables (`README.md`), how to test a
   new board (`testing.md`, the `--profile common` soak) and how to build the
   second-core ESP32 firmware (`second-core.md`). Keep the tables current when a

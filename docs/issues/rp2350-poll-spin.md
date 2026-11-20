@@ -1,8 +1,9 @@
 # rp2 (RP2350): poll stops sleeping while an lwIP socket is open
 
-**Status:** draft, not filed (2026-11-19). Reproduced on stock v1.28.0,
-v1.29.0 and the v1.30.0-preview.298.g7622af7285 nightly (Arm and RISC-V).
-To file at <https://github.com/micropython/micropython/issues>.
+**Status:** draft, not filed. Cause confirmed with a build (2026-11-20).
+Reproduced on stock v1.28.0, v1.29.0 and the v1.30.0-preview.298.g7622af7285
+nightly (Arm and RISC-V), and WIZnet's v1.27 and v1.29 lwIP builds. To file
+at <https://github.com/micropython/micropython/issues>.
 
 ## What it means here
 
@@ -16,14 +17,21 @@ To file at <https://github.com/micropython/micropython/issues>.
   5 ms timer instead (`Capabilities.flag_spins`). That roughly halves the
   slowdown (`docs/todos/hardware-verification.md`, the W6100-EVB-Pico2 run).
   What's left is the spin itself, which only a fix in MicroPython removes.
-- **When it's fixed upstream**, rerun `tests/ad-hoc/pump-bench.py` on the
-  fixed firmware. If the flag is as fast as the timer there, `flag_spins`
-  should check the firmware version, so the flag (lower latency) comes back.
+- **On a fixed firmware the flag is the better pump.** With the spin gone
+  (the hardware-spinlock build below), `pump-bench.py` ran the core-1 job in
+  the same time with a socket open as without (6.16 s), the timer pump
+  took 6.27 s, and the flag's round trip is 1.2 ms against the timer's
+  6.5 ms. Once a release has the fix, `flag_spins` should check the
+  firmware version, so the flag comes back.
+- **WIZnet's TOE firmware spins for a different reason**, on RP2040 as well,
+  and only with core 1 running. The atomic section's release sends a SEV
+  (see the candidate in [README.md](README.md)). The TOE patch avoids it
+  ([wiznet-toe-sockets.md](wiznet-toe-sockets.md)).
 
-## The likely cause, from the source
+## The cause
 
-Read at the nightly's commit (`7622af7285`, pico-sdk `079c6f39`). It has not
-been tested by building a firmware, so the report calls it a likely cause.
+At the nightly's commit (`7622af7285`, pico-sdk `079c6f39`), and WIZnet's
+`7395f7408` (pico-sdk 2.3.0):
 
 1. Without POSIX `poll`, `poll_set_poll_until_ready_or_timeout()`
    (`extmod/modselect.c`) loops: `poll_set_poll_once()`, then
@@ -43,22 +51,21 @@ been tested by building a firmware, so the report calls it a likely cause.
    current core: ldaexb/strex on Arm, amoor.w.aq on RISC-V". So taking the
    mutex's spinlock sets the event bit anyway, the nowait exit can't help,
    and the next WFE falls straight through. On RP2040 the spinlocks are SIO
-   hardware and post no event, which fits RP2040 not spinning.
+   hardware and post no event, so RP2040 doesn't spin.
 
-The same mutex guards `pendsv_suspend()` everywhere, so any Python pollable
-in the set is polled on every pass. The `ThreadSafeFlag` was one; the
-`Counter` in the reproduction below is another.
+**The test.** WIZnet's v1.29 lwIP build for the W6100-EVB-Pico2, built
+twice from the same source, once as is and once with
+`PICO_USE_SW_SPIN_LOCKS=0` (`firmware/rp2/wiznet-toe/build.sh` with
+`STACK=lwip SW_SPIN_LOCKS=0`), with `tests/ad-hoc/poll-spin.py`:
 
-**Any pico-sdk mutex does it, not just lwIP's.** WIZnet's TOE firmware has
-no lwIP (the Ethernet chip runs TCP), and spins the same way with a
-listening socket in the poll set: ~27,000 passes a second. But only while a
-thread runs on core 1. Its driver takes MicroPython's atomic section around
-every chip access, and `mp_thread_begin_atomic_section()` is a plain
-interrupt disable until core 1 starts, then
-`recursive_mutex_enter_blocking_and_disable_interrupts()`. With nothing on
-core 1 it doesn't spin (4 passes a second). That fits the spinlock
-explanation, and means the fix belongs below lwIP
-([wiznet-toe-sockets.md](wiznet-toe-sockets.md)).
+| build | `ioctl`/s, no socket → socket | core-1 loop, flag → flag + socket |
+|---|---|---|
+| software spinlocks (as shipped) | ~850 → ~52,500 | 5.9 → 8.4 s |
+| hardware spinlocks | ~850 → ~850 | 5.8 → 5.8 s |
+
+The same with core 1 busy: ~44,100 against ~860. With hardware spinlocks
+poll sleeps exactly as it does on RP2040. That build isn't a fix, because
+it brings E2 back.
 
 ## Draft for upstream
 
@@ -72,7 +79,7 @@ Ready to paste. Swap `SSID` and `KEY` for a real network before running it.
 - rp2, RP2350, both the Arm and the RISC-V builds.
 - Pico 2 W: stock v1.28.0 and v1.29.0, and the nightly
   v1.30.0-preview.298.g7622af7285 (2026-11-17), Arm and RISC-V.
-- W6100-EVB-Pico2: WIZnet's v1.27.0 build.
+- W6100-EVB-Pico2: WIZnet's v1.27.0 and v1.29.0 builds.
 - Not affected: RP2040 (W5500-EVB-Pico, stock v1.29.0) and ESP32-C5
   (stock v1.29.0).
 
@@ -133,6 +140,7 @@ socket=1 ipoll/s=200 ioctl/s=58960
 | Pico 2 W (RP2350, Arm) | v1.30.0-preview.298 | ~850 → ~59,000 |
 | Pico 2 W (RP2350, RISC-V) | v1.30.0-preview.298 | ~850 → ~63,300 |
 | W6100-EVB-Pico2 (RP2350, Arm) | WIZnet v1.27.0 | ~850 → ~50,400 |
+| W6100-EVB-Pico2 (RP2350, Arm) | WIZnet v1.29.0 | ~850 → ~52,500 |
 | W5500-EVB-Pico (RP2040) | v1.29.0 | ~860 → ~860 |
 | ESP32-C5 | v1.29.0 | ~230 → ~200 |
 
@@ -150,8 +158,9 @@ alone and then with the socket added:
 | Pico 2 W (Arm) | v1.29.0 | 5.9 s | 9.0 s |
 | Pico 2 W (Arm) | v1.30.0-preview.298 | 5.8 s | 8.8 s |
 | Pico 2 W (RISC-V) | v1.30.0-preview.298 | 5.4 s | 9.2 s |
+| W6100-EVB-Pico2 | WIZnet v1.29.0 | 5.9 s | 8.4 s |
 
-**Likely cause (from reading the source, not tested)**
+**Cause (confirmed by building with hardware spinlocks)**
 
 At `7622af7285` with pico-sdk `079c6f39`:
 - The non-POSIX `poll_set_poll_until_ready_or_timeout()` in
@@ -165,21 +174,23 @@ At `7622af7285` with pico-sdk `079c6f39`:
 - But on RP2350 the pico-sdk defaults to software spinlocks
   (`PICO_USE_SW_SPIN_LOCKS`, because of erratum RP2350-E2). Its `lock_core.h`
   says `spin_lock_blocking()` "already posts an event to the current core:
-  ldaexb/strex on Arm, amoor.w.aq on RISC-V".
-- So, on our reading, every pass sets the event bit through the spinlock
-  itself, and the next WFE returns at once. RP2040's SIO hardware spinlocks
-  don't post an event, which would explain why RP2040 sleeps normally.
-- It isn't lwIP-specific. WIZnet's TOE firmware for the W6100-EVB-Pico2
-  (no lwIP; the chip runs TCP) spins the same way, at ~27,000 passes a
-  second with a listening socket, but only once a thread runs on core 1:
-  its driver takes the atomic section around each chip access, and
-  `mp_thread_begin_atomic_section()` only becomes a pico-sdk recursive
-  mutex when core 1 is running. Without a thread: 4 passes a second.
+  ldaexb/strex on Arm, amoor.w.aq on RISC-V". So every pass sets the event
+  bit through the spinlock itself, and the next WFE returns at once.
+  RP2040's SIO hardware spinlocks don't post an event.
 
-Building with `PICO_USE_SW_SPIN_LOCKS=0` should tell whether that's right,
-though it brings back E2. Another fix might be to give `pendsv_mutex` a
-hardware spinlock whose number doesn't alias a writable SIO register (the
-pico-sdk lists 5–7, 10–11 and 26–31). We haven't tried either. We're happy
-to test a branch on these boards.
+To check, we built the same source (WIZnet's v1.29.0 for the
+W6100-EVB-Pico2, pico-sdk 2.3.0) a second time with
+`PICO_USE_SW_SPIN_LOCKS=0`. Nothing else changed:
+
+| Build | `ioctl`/s, no socket → socket | core-1 loop, flag → flag + socket |
+|---|---|---|
+| default (software spinlocks) | ~850 → ~52,500 | 5.9 → 8.4 s |
+| `PICO_USE_SW_SPIN_LOCKS=0` | ~850 → ~850 | 5.8 → 5.8 s |
+
+That build brings E2 back, so it isn't the fix. Possible fixes: give
+`pendsv_mutex` a hardware spinlock whose number doesn't alias a writable
+SIO register (the pico-sdk lists 5–7, 10–11 and 26–31), or keep the lwIP
+lock's fast path from taking a spinlock at all. We haven't tried either.
+We're happy to test a branch on these boards.
 
 ---

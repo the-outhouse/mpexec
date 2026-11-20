@@ -1,7 +1,8 @@
 # WIZnet TOE firmware: poll never wakes, no backlog, closes go unseen
 
-**Status:** draft, not filed (2026-11-19), with a tested patch
-(`firmware/rp2/wiznet-toe/toe-sockets.patch`). Found on WIZnet's
+**Status:** draft, not filed (2026-11-19), with a patch
+(`firmware/rp2/wiznet-toe/toe-sockets.patch`) tested on the W6100-EVB-Pico2
+and the W5500-EVB-Pico-PoE (2026-11-20). Found on WIZnet's
 v1.29.0-WIZnet-timeout TOE build for the W6100-EVB-Pico2
 (`TOE-W6100_EVB_PICO2-v1.29.0-preview.uf2`, sha256 `4694d10d…a9c42b`,
 source `fix-wiznet-timeout` @ `7395f7408`). To file at
@@ -21,7 +22,8 @@ A plain `select.poll` server (`tests/ad-hoc/toe-poll.py`, with
 - **WIZnet's TOE build isn't usable for the Outhouse Framework's servers.**
 - **The patched build is.** `firmware/rp2/wiznet-toe/` builds WIZnet's
   source with `toe-sockets.patch`. With it, 4 asyncio clients get
-  ~101 KB/s each (~400 KB/s in all) with the loop's worst lateness at 17 ms,
+  ~101 KB/s each (~400 KB/s in all) with the loop's worst lateness at 17 ms
+  on the W6100 (~79 KB/s each and 18 ms on the RP2040 W5500),
   no lost bytes and every close seen, where lwIP stalls for 10 s and drops
   data. Results are in [its README](../../firmware/rp2/wiznet-toe/README.md#results-w6100-evb-pico2-2026-11-19).
 - **Limits that stay:** 8 chip sockets in all (connections, a server's
@@ -43,12 +45,14 @@ which the W6100 boards use; `network_wiznet5k.c` has the same code.
    timers would wait forever.
 2. **…except that with core 1 running it spins.** Every chip access takes
    MicroPython's atomic section (`wizchip_cris_enter`). With a thread on
-   core 1, that's a recursive mutex, and on RP2350 the pico-sdk's software
-   spinlock under it sets the CPU event flag, so poll's WFE returns at once.
-   With a listening socket in the poll set, poll then makes ~27,000 passes a
-   second, each reading the chip over SPI, and an allocation-free loop on
-   core 1 runs 25–30 % slower. It's the same mechanism as
-   [rp2350-poll-spin.md](rp2350-poll-spin.md), through a different mutex.
+   core 1, that's a recursive mutex whose release
+   (`recursive_mutex_exit_and_restore_interrupts()` in
+   `ports/rp2/mutex_extra.c`) sends a SEV, so poll's WFE returns at once.
+   With a listening socket in the poll set, poll then makes 14,000–27,000
+   passes a second, each reading the chip over SPI, and an allocation-free
+   loop on core 1 runs 33–60 % slower. It happens on RP2040 (W5500) as well
+   as RP2350 (W6100), and building with hardware spinlocks doesn't change
+   it, so it isn't [rp2350-poll-spin.md](rp2350-poll-spin.md).
 3. **No backlog: other clients are refused until `accept()` runs.**
    `wiznet6k_socket_accept()` turns the listening chip socket into the
    connection and only then opens a new listener. Meanwhile the chip has
@@ -234,10 +238,9 @@ delayed to the next timer, and handler tasks that never end.
 1. rp2's `poll` (`extmod/modselect.c`, the non-POSIX path) checks each
    object once, then sleeps in `mp_event_wait_ms()` until an interrupt.
    Nothing in TOE mode interrupts when the chip has data or a state change.
-   (With a thread on core 1 the opposite happens on RP2350: every chip
-   access takes MicroPython's atomic section, a mutex whose software
-   spinlock sets the CPU event flag, so poll spins at ~27,000 passes a
-   second reading the chip.)
+   (With a thread on core 1 the opposite happens: every chip access takes
+   MicroPython's atomic section, whose mutex sends a SEV on release, so poll
+   spins at 14,000–27,000 passes a second reading the chip.)
 2. `wiznet6k_socket_accept()` turns the listening chip socket into the
    connection and opens a new listener only then, so there's no backlog.
 3. `wiznet6k_socket_ioctl()` sets `MP_STREAM_POLL_RD` only if
@@ -251,7 +254,8 @@ delayed to the next timer, and handler tasks that never end.
 
 And the peer port is read with `getSn_PORTR()` rather than `getSn_DPORTR()`.
 
-**A patch** against `7395f7408`, tested on a W6100-EVB-Pico2, is attached
+**A patch** against `7395f7408`, tested on a W6100-EVB-Pico2 and a
+W5500-EVB-Pico (the W5500 boards build the same driver), is attached
 (`toe-sockets.patch`). In the TOE half of `network_wiznet6k.c` only, it:
 - arms a 2 ms one-shot soft timer on each socket poll, so poll wakes to
   re-read the chip, and reads each socket's state from the chip at most once
@@ -272,6 +276,9 @@ as it arrives, the real peer ports, `EAGAIN` from the second `accept()`, and
 every byte returned and every close seen; on the unpatched build 3 of the 4
 are refused.
 
-We're happy to test a branch on a W6100-EVB-Pico2.
+On the W5500-EVB-Pico (RP2040) the same tests pass, at ~79 KB/s per client
+with 4 clients.
+
+We're happy to test a branch on a W6100-EVB-Pico2 or a W5500-EVB-Pico.
 
 ---

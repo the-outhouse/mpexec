@@ -63,6 +63,7 @@ to each board's heap.
 | W6100-EVB-Pico2 | WIZnet 1.27 | 1 h | 52,485 | 0 | none | 51 / 26 ms | 1 | 47.9 | 15.7 / 71.7 ms | flat: 400–409 KB over 6 h |
 | W6100-EVB-Pico2 | patched TOE 1.29 | 10 h, 4 clients | 715,556 | 0 | none | 53 / 27 ms | 6 | 131 | 17.0 / 34.2 ms | flat (+264 B/h) |
 | W5500-EVB-Pico-PoE | stock 1.29 | 1 h | 35,141 | 0 | none | 58 / 31 ms | 8 | 40.4 | 20.3 / 79.1 ms | flat (143 KB) |
+| W5500-EVB-Pico-PoE | patched TOE 1.29 | 10 min smoke | ~37,800 | 0 | none | 47 / 30 ms | 0 | 73.6 | 17.4 / 38.0 ms | – |
 
 Events are crashes, hangs and network failures. The go/no-go checks are no
 errors, no events, and a flat heap floor. The D1 mini's floor is sampled every
@@ -262,7 +263,10 @@ picks the tiny sizes itself, and the D1 mini needs `--profile common` (or
   `firmware/rp2/wiznet-toe/` builds WIZnet's TOE firmware (TCP on the
   Ethernet chip) with a patch that makes its sockets work under asyncio. On
   the W6100, 4 echo clients get ~101 KB/s each with no stalls or lost bytes,
-  one gets ~380 KB/s, and up to 8 connections fit, against lwIP's 5. A 10 h
+  one gets ~380 KB/s, and up to 8 connections fit, against lwIP's 5. The
+  RP2040 W5500 builds the same driver and passes the same tests: 4 clients
+  at ~79 KB/s each, and in the soak echo 73.6 KB/s against 40.4 on stock
+  1.29 lwIP, RTT p99 38 ms against 79 (10 min). A 10 h
   mpexec soak with 4 clients ran with 0 errors and a flat heap
   ([../../firmware/rp2/wiznet-toe/README.md](../../firmware/rp2/wiznet-toe/README.md)).
   WIZnet's own TOE build serves one asyncio client at a time

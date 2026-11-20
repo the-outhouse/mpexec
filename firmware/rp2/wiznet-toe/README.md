@@ -9,7 +9,7 @@ But WIZnet's socket driver can't serve concurrent connections from asyncio
 `toe-sockets.patch` fixes that in `extmod/network_wiznet6k.c`.
 
 **Status:** tested on the W6100-EVB-Pico2 (2026-11-19, including a 10 h
-soak), not yet offered to
+soak) and the W5500-EVB-Pico-PoE (2026-11-20), not yet offered to
 WIZnet. Built from WIZnet's v1.29.0-WIZnet-timeout source (`fix-wiznet-timeout`
 @ `7395f7408`, pico-sdk `98a542c1a`). Other WIZnet boards build the same
 driver but are untested.
@@ -19,8 +19,19 @@ driver but are untested.
 ```shell
 firmware/rp2/wiznet-toe/build.sh                 # W6100-EVB-Pico2, patched
 PATCH=0 firmware/rp2/wiznet-toe/build.sh         # the same source unpatched, for comparisons
+BOARD=W5500_EVB_PICO firmware/rp2/wiznet-toe/build.sh    # W5500-EVB-Pico(-PoE), RP2040
 BOARD=W5500_EVB_PICO2 firmware/rp2/wiznet-toe/build.sh   # another WIZnet board (untested)
+STACK=lwip firmware/rp2/wiznet-toe/build.sh      # WIZnet's lwIP build, unpatched
+STACK=lwip SW_SPIN_LOCKS=0 firmware/rp2/wiznet-toe/build.sh   # ...with RP2350 hardware spinlocks
 ```
+
+Every WIZnet board in that source, the W5500 and W5100S ones included,
+builds `extmod/network_wiznet6k.c` (`network.WIZNET6K`), so the patch
+applies to all of them. Stock MicroPython's W5500 and W5100S boards use the
+older `network_wiznet5k.c` (`network.WIZNET5K`) instead, which this patch
+doesn't touch. `SW_SPIN_LOCKS=0` is only for testing
+[rp2350-poll-spin.md](../../../docs/issues/rp2350-poll-spin.md): it brings
+back erratum RP2350-E2.
 
 The script needs podman (or `RUNTIME=docker`) and network access. It builds
 the toolchain image from `Containerfile` on first use, fetches WIZnet's
@@ -29,7 +40,7 @@ TOE (`MICROPY_PY_LWIP 0`), applies the patch, and writes
 `firmware/rp2/build/TOE-<BOARD>-patched.uf2`. A rebuild takes about a minute.
 
 To flash: hold BOOTSEL (or `mpremote bootloader`), and copy the UF2 onto the
-`RP2350` drive. The filesystem is kept. Bring the network up with
+`RP2350` drive (`RPI-RP2` on an RP2040 board). The filesystem is kept. Bring the network up with
 `ifconfig`, since TOE builds have no `ipconfig`:
 
 ```python
@@ -48,9 +59,9 @@ untouched.
   interrupt ends poll's wait so it reads the chip again. Nothing runs while
   nobody polls.
 - **No spin with core 1 running.** Every chip access takes MicroPython's
-  atomic section, which with core 1 running is a mutex whose software
-  spinlock sets the CPU event flag on RP2350, so poll's WFE returned at once
-  and it spun (~27,000 passes a second). Each socket's poll result is now
+  atomic section, which with core 1 running is a mutex that sends a SEV on
+  release, so poll's WFE returned at once and it spun (~23,000 passes a
+  second on the W6100, ~14,000 on the W5500). Each socket's poll result is now
   read from the chip at most once a millisecond, and cleared when a recv,
   send, accept or close changes it.
 - **A real backlog.** A listening socket is now a server record (`fileno`
@@ -123,7 +134,39 @@ checking every byte), per client:
   worst 50–56 ms.
 - Cost: with a listening socket in the poll set, poll wakes about 1,000
   times a second while waiting. An allocation-free loop on core 1 runs 1.7 %
-  slower with the socket open, against 25–30 % on stock TOE (which spins).
+  slower with the socket open, against 33 % on stock TOE (which spins).
+
+## Results (W5500-EVB-Pico-PoE, 2026-11-20)
+
+The same patch, `BOARD=W5500_EVB_PICO` (RP2040 at 125 MHz, W5500: 8
+sockets, 2 KB each way). It applies and builds unchanged.
+
+- `echo-stall.py`, 30 s per case, every byte back, no write over 2 ms:
+
+  | clients | per client | loop worst |
+  |---|---|---|
+  | 1 | 297 KB/s | 9 ms |
+  | 2 | 157–159 KB/s | 12 ms |
+  | 3 | 104–105 KB/s | 15 ms |
+  | 4 | 78–79 KB/s | 18 ms |
+
+- `toe-poll.py`: all six host cases pass (held, byeclose, peerclose,
+  silent, four, serial), as on the W6100.
+- `poll-spin.py` with a listening socket and core 1 busy: ~1,800 `ioctl`/s
+  (stock TOE: ~13,900). The core-1 loop runs 7 % slower with the socket open
+  (stock TOE: 60 %); the 1 kHz wake costs more on the slower chip.
+- mpexec's soak (`--profile common`), 10 min each, 0 errors, no events:
+
+  | | stock 1.29 lwIP (1 h) | patched TOE, 2 clients | patched TOE, 4 clients |
+  |---|---|---|---|
+  | jobs/s per kind | 2.0 | 2.1 | 2.1 |
+  | echo | 40.4 KB/s | 73.6 KB/s | 86.1 KB/s |
+  | RTT p50 / p99 | 20.3 / 79.1 ms | 17.4 / 38.0 ms | 26.0 / 51.9 ms |
+  | heartbeat worst / p99 | 58 / 31 ms | 47 / 30 ms | 52 / 34 ms |
+  | ticks over 50 ms | 8 | 0 | 2 |
+
+  Logs: `soak-logs/20261120-163831-w5500-toe-patched-common` and
+  `20261120-164835-w5500-toe-patched-4c`.
 
 ## Limits
 
@@ -131,7 +174,8 @@ checking every byte), per client:
   listeners, outgoing connections, DNS and DHCP. A node that makes outgoing
   connections should keep a socket free.
 - 2 KB of chip buffer per socket each way (WIZnet's split of the W6100's
-  16 KB), so one `send()` queues at most 2 KB.
+  and W5500's 16 KB), so one `send()` queues at most 2 KB. The W5100S has
+  4 sockets, not 8.
 - Up to 2 ms more latency on a wake-up than an interrupt would give. The
   chip's INTn pin (GP21 on this board) could make it event-driven, but a
   socket nobody polls would hold the pin low and hide the others' events.

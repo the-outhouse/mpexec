@@ -63,8 +63,10 @@ class Capabilities:
         On RP2350, once an lwIP socket is open the loop's poll stops sleeping
         between passes (its WFE returns at once), so it calls the flag's
         Python ioctl ~50,000 times a second and slows the other core by up
-        to 2.7x. RP2040 and esp32 don't do this.
-        See docs/todos/hardware-verification.md, the W6100-EVB-Pico2 run."""
+        to 2.7x. RP2040 and esp32 don't do this. The cause is the pico-sdk's
+        software spinlocks (erratum RP2350-E2); when MicroPython fixes it,
+        check the version here, since the flag is the faster pump then.
+        See docs/issues/rp2350-poll-spin.md."""
         return self.platform == "rp2" and "RP2350" in self.machine.upper()
 
     def __repr__(self):
