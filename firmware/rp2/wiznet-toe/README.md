@@ -8,7 +8,8 @@ But WIZnet's socket driver can't serve concurrent connections from asyncio
 ([../../../docs/issues/wiznet-toe-sockets.md](../../../docs/issues/wiznet-toe-sockets.md)).
 `toe-sockets.patch` fixes that in `extmod/network_wiznet6k.c`.
 
-**Status:** tested on the W6100-EVB-Pico2 (2026-11-19), not yet offered to
+**Status:** tested on the W6100-EVB-Pico2 (2026-11-19, including a 10 h
+soak), not yet offered to
 WIZnet. Built from WIZnet's v1.29.0-WIZnet-timeout source (`fix-wiznet-timeout`
 @ `7395f7408`, pico-sdk `98a542c1a`). Other WIZnet boards build the same
 driver but are untested.
@@ -111,7 +112,15 @@ checking every byte), per client:
   | ticks over 50 ms | 1 | 0 | 0 |
 
   Logs: `soak-logs/20261119-203206-w6100-toe-patched-common` and
-  `20261119-204210-w6100-toe-patched-4c`. Not yet run for an hour or more.
+  `20261119-204210-w6100-toe-patched-4c`.
+- The same soak with 4 clients for 10 h
+  (`soak-logs/20261119-212157-w6100-toe-patched-overnight`): 715,556 jobs
+  (4.0/s per kind every hour), 0 errors, no events, 1 start, 39 worker
+  restarts. Each hour: echo 128–135 KB/s, RTT p50/p99 17/34 ms, heartbeat
+  worst 48–53 ms / p99 26–27 ms, 0–1 ticks over 50 ms (6 in all). The heap
+  floor is flat (425,216 → 426,640 B, +264 B/h). Against lwIP's 6 h run with
+  2 clients: 3.0 jobs/s per kind, echo ~47 KB/s, RTT p99 71.5 ms, heartbeat
+  worst 50–56 ms.
 - Cost: with a listening socket in the poll set, poll wakes about 1,000
   times a second while waiting. An allocation-free loop on core 1 runs 1.7 %
   slower with the socket open, against 25–30 % on stock TOE (which spins).

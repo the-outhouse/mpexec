@@ -61,6 +61,7 @@ to each board's heap.
 | D1 mini | mpexec parallel | 1 h | 39,647 | 0 | none | 112 / 47 ms | 651 | 23.3 | 46.2 / 82.9 ms | settles at 71–73 KB, as stock |
 | ESP32-C5 | stock | 1 h | 11,395 | 0 | none | 87 / 20 ms | 57 | 70.9 | 15.3 / 30.8 ms | flat (−0.5 KB/h of 4.07 MB) |
 | W6100-EVB-Pico2 | WIZnet 1.27 | 1 h | 52,485 | 0 | none | 51 / 26 ms | 1 | 47.9 | 15.7 / 71.7 ms | flat: 400–409 KB over 6 h |
+| W6100-EVB-Pico2 | patched TOE 1.29 | 10 h, 4 clients | 715,556 | 0 | none | 53 / 27 ms | 6 | 131 | 17.0 / 34.2 ms | flat (+264 B/h) |
 | W5500-EVB-Pico-PoE | stock 1.29 | 1 h | 35,141 | 0 | none | 58 / 31 ms | 8 | 40.4 | 20.3 / 79.1 ms | flat (143 KB) |
 
 Events are crashes, hangs and network failures. The go/no-go checks are no
@@ -255,13 +256,14 @@ picks the tiny sizes itself, and the D1 mini needs `--profile common` (or
   It affects the Outhouse Framework on every rp2 board, mpexec or not: keep
   to 1–2 busy connections and small messages, and frame messages so a lost
   chunk shows up as an error. The W5500 (RP2040) wasn't
-  tested beyond the 2-client soak. The W6100 is now on WIZnet's
-  v1.29.0-WIZnet-timeout lwIP build; the results above are from 1.27.
+  tested beyond the 2-client soak. The results above are from WIZnet's 1.27
+  lwIP build; the W6100 now runs the patched TOE firmware (next point).
 - **On WIZnet boards, the patched TOE firmware avoids lwIP altogether.**
   `firmware/rp2/wiznet-toe/` builds WIZnet's TOE firmware (TCP on the
   Ethernet chip) with a patch that makes its sockets work under asyncio. On
   the W6100, 4 echo clients get ~101 KB/s each with no stalls or lost bytes,
-  one gets ~380 KB/s, and up to 8 connections fit, against lwIP's 5
+  one gets ~380 KB/s, and up to 8 connections fit, against lwIP's 5. A 10 h
+  mpexec soak with 4 clients ran with 0 errors and a flat heap
   ([../../firmware/rp2/wiznet-toe/README.md](../../firmware/rp2/wiznet-toe/README.md)).
   WIZnet's own TOE build serves one asyncio client at a time
   ([../issues/wiznet-toe-sockets.md](../issues/wiznet-toe-sockets.md)).

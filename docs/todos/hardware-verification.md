@@ -80,9 +80,10 @@ the RP2350 on the same job, and has ~238 KB free versus ~449 KB.
 WIZnet's RP2350 board with a W6100 Ethernet chip, the Outhouse Framework's
 kind of hardware. It ships running a Pico SDK demo (USB `2e8a:0009`); a
 1200-baud open of the serial port drops it into BOOTSEL without the button,
-and a UF2 goes onto the `RP2350` drive. It runs WIZnet's
-v1.29.0-WIZnet-timeout lwIP build (sha256 `0a2a6e6c…09256afad8`); the
-results below up to the sensor node are from WIZnet's v1.27.0 build.
+and a UF2 goes onto the `RP2350` drive. It runs the patched TOE firmware
+(`firmware/rp2/wiznet-toe/`, built from WIZnet's v1.29.0-WIZnet-timeout).
+The lwIP results below up to the sensor node are from WIZnet's v1.27.0
+build; its v1.29.0-WIZnet-timeout lwIP build is sha256 `0a2a6e6c…09256afad8`.
 WIZnet's TOE build of the same release (the chip's own TCP stack, sha256
 `4694d10d…a9c42b`) can't serve concurrent connections from asyncio
 ([../issues/wiznet-toe-sockets.md](../issues/wiznet-toe-sockets.md)).
@@ -136,7 +137,11 @@ So mpexec's worker on core 1 runs fine beside a WIZnet socket on core 0.
 TOE build (TCP on the W6100) with our socket fixes. The common soak, 10 min:
 0 errors, 4.1 jobs/s per kind (lwIP: 2.9), echo 129 KB/s (47.9), RTT p50/p99
 8.1/27.1 ms, heartbeat worst 35 ms, no tick over 50 ms. With 4 clients,
-which stall lwIP: 0 errors, echo 146 KB/s, heartbeat worst 46 ms. Details in
+which stall lwIP: 0 errors, echo 146 KB/s, heartbeat worst 46 ms. Then 10 h
+with 4 clients (`20261119-212157-w6100-toe-patched-overnight`): 715,556 jobs
+(4.0/s per kind every hour), 0 errors, no events, echo 128–135 KB/s,
+heartbeat worst 48–53 ms / p99 26–27 ms, 6 ticks over 50 ms in all, heap
+floor flat (+264 B/h). Details in
 [../../firmware/rp2/wiznet-toe/README.md](../../firmware/rp2/wiznet-toe/README.md).
 
 **Common runs and the sensor node (2026-11-18).** With mpexec redeployed:
