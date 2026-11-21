@@ -46,16 +46,15 @@ and `tests/ad-hoc/`; the issue file links to it rather than repeating it.
   the RP2040 W5500, which builds the same driver: ~79 KB/s each).
   **Status:** draft, not filed, with a tested patch.
 
+- [rp2-atomic-section-sev.md](rp2-atomic-section-sev.md) — MicroPython,
+  `ports/rp2/mutex_extra.c`: with core 1 running, leaving the atomic
+  section sends a SEV, so anything that takes it in `select.poll`'s wait
+  (stock WIZNET5K in TOE mode, or just `machine.disable_irq()` in a
+  pollable) makes poll spin, ~24,000–35,000 passes a second, and core 1
+  runs up to 1.6× slower. RP2040 and RP2350. A no-network repro on stock
+  v1.29.0, and a fix tested on both chips (`firmware/rp2/atomic-nowait.patch`;
+  RP2350 also needs the poll-spin fix). **Status:** draft, not filed.
+
 ## Candidates
 
-- MicroPython, rp2 (`ports/rp2/mutex_extra.c`): with core 1 running,
-  `mp_thread_end_atomic_section()` releases its mutex with
-  `lock_internal_spin_unlock_with_notify()`, a SEV. Anything that takes the
-  atomic section inside `select.poll`'s wait loop makes the WFE return at
-  once, so poll spins. On RP2040 and RP2350 alike, with any spinlock type.
-  Seen through WIZnet's TOE driver (`wizchip_cris_enter`): stock TOE spins
-  at ~14,000 (W5500, RP2040) and ~23,000 (W6100) passes a second with core 1
-  busy, and core 1 runs 33–60 % slower (`tests/ad-hoc/poll-spin.py`). Stock
-  MicroPython's `network_wiznet5k.c` takes the atomic section the same way,
-  so its TOE builds should too (untested). Worth filing once there's a
-  repro on stock firmware; the TOE patch avoids it by caching poll results.
+None open.

@@ -52,7 +52,9 @@ which the W6100 boards use; `network_wiznet5k.c` has the same code.
    passes a second, each reading the chip over SPI, and an allocation-free
    loop on core 1 runs 33–60 % slower. It happens on RP2040 (W5500) as well
    as RP2350 (W6100), and building with hardware spinlocks doesn't change
-   it, so it isn't [rp2350-poll-spin.md](rp2350-poll-spin.md).
+   it, so it isn't [rp2350-poll-spin.md](rp2350-poll-spin.md). It's
+   MicroPython's ([rp2-atomic-section-sev.md](rp2-atomic-section-sev.md));
+   stock MicroPython's WIZNET5K in TOE mode spins the same way.
 3. **No backlog: other clients are refused until `accept()` runs.**
    `wiznet6k_socket_accept()` turns the listening chip socket into the
    connection and only then opens a new listener. Meanwhile the chip has

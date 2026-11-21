@@ -24,9 +24,10 @@ at <https://github.com/micropython/micropython/issues>.
   6.5 ms. Once a release has the fix, `flag_spins` should check the
   firmware version, so the flag comes back.
 - **WIZnet's TOE firmware spins for a different reason**, on RP2040 as well,
-  and only with core 1 running. The atomic section's release sends a SEV
-  (see the candidate in [README.md](README.md)). The TOE patch avoids it
-  ([wiznet-toe-sockets.md](wiznet-toe-sockets.md)).
+  and only with core 1 running: the atomic section's release sends a SEV
+  ([rp2-atomic-section-sev.md](rp2-atomic-section-sev.md)). On RP2350 that
+  fix also needs this one, since the atomic mutex sits on a software
+  spinlock too.
 
 ## The cause
 
@@ -191,6 +192,8 @@ That build brings E2 back, so it isn't the fix. Possible fixes: give
 `pendsv_mutex` a hardware spinlock whose number doesn't alias a writable
 SIO register (the pico-sdk lists 5–7, 10–11 and 26–31), or keep the lwIP
 lock's fast path from taking a spinlock at all. We haven't tried either.
+The rp2 atomic section's mutex (`atomic_mutex`) sits on a software spinlock
+too, and needs the same fix (#<rp2-atomic-section-sev>).
 We're happy to test a branch on these boards.
 
 ---

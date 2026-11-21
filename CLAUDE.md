@@ -36,7 +36,9 @@ is the dev/test host. Pure Python, no build step.
   the worker beside a touch/temperature node, `crypto-bench.py` times
   that crypto under single loads, `pump-bench.py` compares the thread
   backend's flag and timer pumps, `poll-spin.py` counts `select.poll`'s
-  passes with a socket open and core 1 idle or busy (the RP2350 spin), and `echo-stall.py` plus
+  passes with a socket open and core 1 idle or busy (the RP2350 spin),
+  `atomic-spin.py` does the same for a pollable that takes the atomic
+  section (no network), and `echo-stall.py` plus
   `echo-stall-host.py` reproduce rp2's ~10 s lwIP write stall and the bytes
   it drops, `toe-poll.py` plus `toe-poll-host.py` take WIZnet's TOE
   build's sockets apart with a plain `select.poll` server (logs in `tests/ad-hoc/soak-logs/`, gitignored).
@@ -52,7 +54,10 @@ is the dev/test host. Pure Python, no build step.
   WIZnet board in that source (they all build `network_wiznet6k.c`; tested
   on the W6100-EVB-Pico2 and W5500-EVB-Pico). `build.sh` also builds the
   unpatched lwIP firmware (`STACK=lwip`) and RP2350 hardware-spinlock
-  variants (`SW_SPIN_LOCKS=0`, for testing only) (podman; build cache in
+  variants (`SW_SPIN_LOCKS=0`, for testing only), stock MicroPython v1.29.0
+  (`UPSTREAM=1`) and any extra patch (`EXTRA_PATCH=`, such as
+  `firmware/rp2/atomic-nowait.patch`, the fix in
+  `docs/issues/rp2-atomic-section-sev.md`) (podman; build cache in
   `firmware/rp2/build/`).
 - `docs/boards/` — the per-board results tables (`README.md`), how to test a
   new board (`testing.md`, the `--profile common` soak) and how to build the

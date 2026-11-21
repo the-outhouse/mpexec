@@ -8,7 +8,13 @@
 #   STACK=lwip firmware/rp2/wiznet-toe/build.sh      # WIZnet's lwIP build (no patch)
 #   SW_SPIN_LOCKS=0 ...                               # RP2350 hardware spinlocks
 #
-# The image lands in firmware/rp2/build/<TOE|LWIP>-<BOARD>-<patched|stock>[-hwspin].uf2.
+#   UPSTREAM=1 PATCH=0 BOARD=W5500_EVB_PICO ...       # stock MicroPython v1.29.0 instead
+#   EXTRA_PATCH=firmware/rp2/atomic-nowait.patch ...  # one more patch on top
+#
+# The image lands in firmware/rp2/build/[UPSTREAM-]<TOE|LWIP>-<BOARD>-<patched|stock>[-hwspin].uf2.
+# UPSTREAM=1 builds micropython/micropython at v1.29.0 (source cached in
+# firmware/rp2/build/upstream). Its W5500/W5100S boards use network_wiznet5k.c,
+# which toe-sockets.patch doesn't cover, so use PATCH=0 there.
 # SW_SPIN_LOCKS=0 builds with PICO_USE_SW_SPIN_LOCKS=0: the SIO spinlocks
 # the pico-sdk avoids on RP2350 because of erratum RP2350-E2. Only for testing
 # docs/issues/rp2350-poll-spin.md.
@@ -30,6 +36,14 @@ RUNTIME="${RUNTIME:-podman}"
 IMAGE="${IMAGE:-mpexec-rp2-build}"
 WORK="$HERE/../build"
 SRC="$WORK/wiznet"
+NAME_PREFIX=""
+if [ "${UPSTREAM:-0}" = 1 ]; then
+    REPO=https://github.com/micropython/micropython
+    BRANCH=refs/tags/v1.29.0:refs/tags/v1.29.0
+    REF=v1.29.0
+    SRC="$WORK/upstream"
+    NAME_PREFIX=UPSTREAM-
+fi
 
 mkdir -p "$WORK"
 if ! "$RUNTIME" image exists "$IMAGE" 2>/dev/null; then
@@ -58,6 +72,10 @@ else
     PREFIX=LWIP    # the board as WIZnet ships it; the patch only touches TOE code
     grep -q '^set(MICROPY_PY_LWIP 1)' "$BOARD_CMAKE"
 fi
+if [ -n "${EXTRA_PATCH:-}" ]; then    # another patch on top, eg ../atomic-nowait.patch
+    git -C "$SRC" apply "$(realpath "$EXTRA_PATCH")"
+    LABEL="$LABEL-$(basename "$EXTRA_PATCH" .patch)"
+fi
 if [ "$SW_SPIN_LOCKS" = 0 ]; then
     echo 'list(APPEND MICROPY_DEF_BOARD PICO_USE_SW_SPIN_LOCKS=0)' >> "$BOARD_CMAKE"
     LABEL="$LABEL-hwspin"
@@ -72,7 +90,7 @@ fi
     make -C /mp/ports/rp2 BOARD="$BOARD" -j"$(nproc)" 2>&1 | grep -E "warning|error|Error" | grep -v "^make" || true
 '
 
-OUT="$WORK/$PREFIX-$BOARD-$LABEL.uf2"
+OUT="$WORK/$NAME_PREFIX$PREFIX-$BOARD-$LABEL.uf2"
 cp "$SRC/ports/rp2/build-$BOARD/firmware.uf2" "$OUT"
 echo "Built $OUT"
 sha256sum "$OUT"

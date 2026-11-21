@@ -33,8 +33,15 @@ if not wiz:
 print("board", os.uname().machine, os.uname().version, "ip", addr())
 
 s = socket.socket()
-s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-s.bind(("0.0.0.0", 7820)); s.listen(1); s.setblocking(False)
+try:
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+except OSError:                # stock MicroPython's WIZnet TOE mode: EINVAL
+    pass
+s.bind(("0.0.0.0", 7820)); s.listen(1)
+try:
+    s.setblocking(False)
+except OSError:                # stock TOE has no settimeout; poll still works
+    pass
 
 class Counter(io.IOBase):
     def __init__(self): self.n = 0

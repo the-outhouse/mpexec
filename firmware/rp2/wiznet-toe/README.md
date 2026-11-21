@@ -23,13 +23,17 @@ BOARD=W5500_EVB_PICO firmware/rp2/wiznet-toe/build.sh    # W5500-EVB-Pico(-PoE),
 BOARD=W5500_EVB_PICO2 firmware/rp2/wiznet-toe/build.sh   # another WIZnet board (untested)
 STACK=lwip firmware/rp2/wiznet-toe/build.sh      # WIZnet's lwIP build, unpatched
 STACK=lwip SW_SPIN_LOCKS=0 firmware/rp2/wiznet-toe/build.sh   # ...with RP2350 hardware spinlocks
+UPSTREAM=1 PATCH=0 BOARD=W5500_EVB_PICO firmware/rp2/wiznet-toe/build.sh   # stock v1.29.0, TOE mode
+EXTRA_PATCH=firmware/rp2/atomic-nowait.patch ...   # one more patch on top
 ```
 
 Every WIZnet board in that source, the W5500 and W5100S ones included,
 builds `extmod/network_wiznet6k.c` (`network.WIZNET6K`), so the patch
 applies to all of them. Stock MicroPython's W5500 and W5100S boards use the
 older `network_wiznet5k.c` (`network.WIZNET5K`) instead, which this patch
-doesn't touch. `SW_SPIN_LOCKS=0` is only for testing
+doesn't touch. In TOE mode that driver can't serve asyncio at all: its
+`settimeout()` is a TODO that always raises `EINVAL`, so `setblocking(False)`
+fails. `SW_SPIN_LOCKS=0` is only for testing
 [rp2350-poll-spin.md](../../../docs/issues/rp2350-poll-spin.md): it brings
 back erratum RP2350-E2.
 
