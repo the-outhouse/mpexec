@@ -1,6 +1,6 @@
 # select.poll spins when something in its wait loop enters and leaves
-# MicroPython's atomic section while core 1 runs (docs/issues/README.md, the
-# rp2 atomic-section candidate). No network and no mpexec: stock firmware is
+# MicroPython's atomic section while core 1 runs (docs/issues/rp2-atomic-section-sev.md;
+# this is its repro). No network and no mpexec: stock firmware is
 # enough. On rp2, machine.disable_irq()/enable_irq() are
 # MICROPY_BEGIN/END_ATOMIC_SECTION. With core 1 running, the end is
 # recursive_mutex_exit_and_restore_interrupts(), which sends a SEV, so poll's
