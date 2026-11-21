@@ -235,11 +235,12 @@ What follows:
   returns at once. RP2040's hardware spinlocks post no event. WIZnet's v1.29
   lwIP build for the W6100, rebuilt with `PICO_USE_SW_SPIN_LOCKS=0`
   (`tests/ad-hoc/poll-spin.py`): ~850 `ioctl`/s with a socket open instead
-  of ~52,500, and the core-1 loop takes 5.8 s with or without the socket
-  (8.4 s on the same source as shipped). `pump-bench.py` on that build: the
-  flag pump's job takes 6.16 s with a socket as without, the 5 ms timer
-  6.27 s (as shipped: flag 8.70 s, timer 6.60 s). So once a fix ships, the
-  flag is the better pump again. The Pico 2 W is the Outhouse Framework's
+  of ~52,500, and an allocation-free core-1 loop takes 3.31 s with or
+  without the socket (3.33 → 4.38 s on the same source as shipped). The fix
+  in that issue (`e2-safe-spinlock.patch`) gives the same, and with it
+  `pump-bench.py`'s flag pump takes 1.04 s with a socket as without, the
+  5 ms timer 1.06 s (as shipped: flag 1.03 → 1.35 s, timer 1.10 s). So once
+  a fix ships, the flag is the better pump again. The Pico 2 W is the Outhouse Framework's
   own board, so this matters there whether or not it uses mpexec. The full
   trail and the report to file are in
   [../issues/rp2350-poll-spin.md](../issues/rp2350-poll-spin.md).
@@ -252,8 +253,13 @@ What follows:
   Python sits in the poll set. `pump_ms=None` forces the flag back. The
   socket's own spin stays: that's MicroPython's, not mpexec's.
 
-  Allocation-free job on core 1 (3 runs each, all within 0.2 %), the round
-  trip of a trivial job, and the worst gap of a 5 ms heartbeat task:
+  A job on core 1 (3 runs each, all within 0.2 %), the round trip of a
+  trivial job, and the worst gap of a 5 ms heartbeat task. The job here was
+  `x += i * i`, which allocates a bignum on most passes, so part of what
+  it measures is the GC lock. With a job that doesn't allocate
+  (`x = (x + i) & 0xFFFF`, WIZnet's 1.29 lwIP build, 2026-11-21) the
+  picture is the same, smaller: flag 1.03 → 1.35 s with a socket, timer
+  5 ms 1.05 → 1.10 s, 2 ms 1.09 → 1.16 s, 10 ms 1.04 → 1.09 s.
 
   | board | pump | job, no socket | job, 1 listening socket | trivial job round trip p50 / max |
   |---|---|---|---|---|

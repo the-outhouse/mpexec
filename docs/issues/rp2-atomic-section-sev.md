@@ -1,7 +1,9 @@
 # rp2: poll spins when its wait loop takes the atomic section with core 1 running
 
 **Status:** draft, not filed (2026-11-20), with a fix tested on RP2040 and
-RP2350 (`firmware/rp2/atomic-nowait.patch`). Reproduced on stock v1.29.0
+RP2350 (`firmware/rp2/atomic-nowait.patch`; RP2350 also needs
+`e2-safe-spinlock.patch` from [rp2350-poll-spin.md](rp2350-poll-spin.md),
+tested 2026-11-21). Reproduced on stock v1.29.0
 (micropython.org's W5500-EVB-Pico image, and v1.29.0 built in TOE mode) and
 WIZnet's v1.29 builds. To file at
 <https://github.com/micropython/micropython/issues>, beside
@@ -22,8 +24,10 @@ WIZnet's v1.29 builds. To file at
   the atomic section in poll, so lwIP alone doesn't show this.
 - **On RP2350 it stacks with [rp2350-poll-spin.md](rp2350-poll-spin.md).**
   Removing the SEV fixes RP2040, but on RP2350 taking the software spinlock
-  under the mutex posts an event anyway, so the fix needs hardware spinlocks
-  (or that issue's fix) as well.
+  under the mutex posts an event anyway. That issue's `e2-safe-spinlock.patch`
+  puts the atomic mutex on an E2-safe hardware spinlock. With both patches,
+  RP2350 makes ~851 passes a second with core 1 busy, and core 1 isn't
+  slowed.
 
 ## The cause
 
@@ -52,20 +56,24 @@ The atomic mutex gets the "nowait" treatment: in
 `recursive_mutex_enter_blocking_and_disable_interrupts()` the waiter releases
 the spinlock and retries instead of WFE-ing, and
 `recursive_mutex_exit_and_restore_interrupts()` drops the SEV. Atomic
-sections are short, so the waiter's spin is short too. Tested (2026-11-20):
+sections are short, so the waiter's spin is short too. Tested (2026-11-21;
+the core-1 loop is `x = (x + i) & 0xFFFF` a million times, which doesn't
+allocate, so the slowdown isn't the GC):
 
 | board | build | pollable that takes the atomic section, core 1 busy | core-1 loop, plain → that pollable |
 |---|---|---|---|
-| W5500-EVB-Pico (RP2040) | stock v1.29.0 | ~23,900 polls/s | 10.65 → 17.00 s |
-| W5500-EVB-Pico (RP2040) | v1.29.0 + patch | ~815 | 10.58 → 10.69 s |
-| W6100-EVB-Pico2 (RP2350) | WIZnet v1.29 lwIP | ~34,500 | 5.90 → 8.32 s |
-| W6100-EVB-Pico2 (RP2350) | the same, hardware spinlocks | ~32,600 | 5.82 → 8.02 s |
-| W6100-EVB-Pico2 (RP2350) | + patch | ~35,700 | 5.91 → 8.45 s |
-| W6100-EVB-Pico2 (RP2350) | + patch, hardware spinlocks | ~830 | 5.81 → 5.80 s |
+| W5500-EVB-Pico (RP2040) | stock v1.29.0 | ~23,800 polls/s | 6.41 → 7.97 s |
+| W5500-EVB-Pico (RP2040) | v1.29.0 + patch | ~814 | 6.36 → 6.40 s |
+| W6100-EVB-Pico2 (RP2350) | WIZnet v1.29 lwIP | ~34,500 | 3.34 → 4.69 s |
+| W6100-EVB-Pico2 (RP2350) | the same, hardware spinlocks | ~32,500 | 3.32 → 4.67 s |
+| W6100-EVB-Pico2 (RP2350) | + patch | ~35,700 | 3.38 → 4.60 s |
+| W6100-EVB-Pico2 (RP2350) | + patch, hardware spinlocks | ~830 | 3.34 → 3.34 s |
+| W6100-EVB-Pico2 (RP2350) | + patch + `e2-safe-spinlock.patch` | ~860 | 3.38 → 3.38 s |
 
 The same patch on stock v1.29.0 in TOE mode with a listening socket
-(`tests/ad-hoc/poll-spin.py`): ~850 polls/s with core 1 busy instead of
-~17,600, and the core-1 loop 10.8 s instead of 17.3 s. Both cores
+(`tests/ad-hoc/poll-spin.py`): ~855 polls/s with core 1 busy instead of
+~17,600, and the core-1 loop 6.42 s instead of 8.31 s (6.37 s with no
+socket). Both cores
 incrementing a counter inside `disable_irq()`/`enable_irq()`, 200,000 times
 each: no increments lost, and 5.1 s against 6.2 s unpatched on RP2040
 (3.3 s against 3.2 s on RP2350).
@@ -90,13 +98,13 @@ Ready to paste.
 Once a thread runs on core 1, anything in `select.poll`'s wait loop that
 enters and leaves `MICROPY_BEGIN/END_ATOMIC_SECTION()` stops poll from
 sleeping: it makes ~24,000 (RP2040) to ~35,000 (RP2350) passes a second
-instead of ~850. Core 0 runs flat out, and code on core 1 runs up to 1.6×
-slower. With core 1 idle it doesn't happen.
+instead of ~850. Core 0 runs flat out, and an allocation-free loop on
+core 1 runs 1.2–1.4× slower. With core 1 idle it doesn't happen.
 
 A real case: WIZNET5K in TOE mode (`MICROPY_PY_LWIP=0`) takes the atomic
 section around every chip access, so a listening socket in the poll set is
-enough: ~17,600 passes a second, and a core-1 loop takes 17.3 s instead of
-10.6 s.
+enough: ~17,600 passes a second, and an allocation-free core-1 loop takes
+8.31 s instead of 6.37 s.
 
 **Reproduction** (any rp2 board, no network)
 
@@ -177,16 +185,16 @@ spinlock instead of WFE-ing, and the exit drops the SEV:
  }
 ```
 
-With it, RP2040: ~815 passes a second with core 1 busy, and the core-1 loop
-10.7 s against 10.6 s. With both cores incrementing a counter inside
+With it, RP2040: ~814 passes a second with core 1 busy, and the core-1 loop
+6.40 s against 6.36 s. With both cores incrementing a counter inside
 `disable_irq()`/`enable_irq()` 200,000 times each, no increments are lost.
 
 On RP2350 the patch alone doesn't help, because of #<rp2350-poll-spin>:
 taking the mutex's software spinlock (`PICO_USE_SW_SPIN_LOCKS`, erratum E2)
 posts an event itself. With the patch and `PICO_USE_SW_SPIN_LOCKS=0`
 (only for testing, it brings E2 back), RP2350 gives ~830 passes a second and
-no slowdown on core 1. A fix for that issue (for example hardware spinlocks
-from the E2-safe set for `pendsv_mutex` and `atomic_mutex`) would complete
-this one.
+no slowdown on core 1. The fix proposed there (MicroPython's own mutexes on
+one hardware spinlock from the E2-safe set, the pico-sdk left on software
+spinlocks) completes this one: ~851 passes a second on RP2350, no slowdown.
 
 ---

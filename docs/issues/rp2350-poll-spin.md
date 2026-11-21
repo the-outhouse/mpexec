@@ -1,6 +1,8 @@
 # rp2 (RP2350): poll stops sleeping while an lwIP socket is open
 
-**Status:** draft, not filed. Cause confirmed with a build (2026-11-20).
+**Status:** draft, not filed. Cause confirmed with a build (2026-11-20), and
+a fix that keeps E2's software spinlocks tested on the W6100-EVB-Pico2
+(2026-11-21, `firmware/rp2/e2-safe-spinlock.patch`).
 Reproduced on stock v1.28.0, v1.29.0 and the v1.30.0-preview.298.g7622af7285
 nightly (Arm and RISC-V), and WIZnet's v1.27 and v1.29 lwIP builds. To file
 at <https://github.com/micropython/micropython/issues>.
@@ -17,12 +19,11 @@ at <https://github.com/micropython/micropython/issues>.
   5 ms timer instead (`Capabilities.flag_spins`). That roughly halves the
   slowdown (`docs/todos/hardware-verification.md`, the W6100-EVB-Pico2 run).
   What's left is the spin itself, which only a fix in MicroPython removes.
-- **On a fixed firmware the flag is the better pump.** With the spin gone
-  (the hardware-spinlock build below), `pump-bench.py` ran the core-1 job in
-  the same time with a socket open as without (6.16 s), the timer pump
-  took 6.27 s, and the flag's round trip is 1.2 ms against the timer's
-  6.5 ms. Once a release has the fix, `flag_spins` should check the
-  firmware version, so the flag comes back.
+- **On a fixed firmware the flag is the better pump.** With the fix below,
+  `pump-bench.py` ran the core-1 job in the same time with a socket open as
+  without (1.04 s), the 5 ms timer pump took 1.06 s, and the flag's round
+  trip is 1.2 ms against the timer's 6.4 ms. Once a release has the fix,
+  `flag_spins` should check the firmware version, so the flag comes back.
 - **WIZnet's TOE firmware spins for a different reason**, on RP2040 as well,
   and only with core 1 running: the atomic section's release sends a SEV
   ([rp2-atomic-section-sev.md](rp2-atomic-section-sev.md)). On RP2350 that
@@ -57,16 +58,59 @@ At the nightly's commit (`7622af7285`, pico-sdk `079c6f39`), and WIZnet's
 **The test.** WIZnet's v1.29 lwIP build for the W6100-EVB-Pico2, built
 twice from the same source, once as is and once with
 `PICO_USE_SW_SPIN_LOCKS=0` (`firmware/rp2/wiznet-toe/build.sh` with
-`STACK=lwip SW_SPIN_LOCKS=0`), with `tests/ad-hoc/poll-spin.py`:
+`STACK=lwip SW_SPIN_LOCKS=0`), with `tests/ad-hoc/poll-spin.py` (its
+core-1 loop doesn't allocate, so the slowdown isn't the GC):
 
 | build | `ioctl`/s, no socket → socket | core-1 loop, flag → flag + socket |
 |---|---|---|
-| software spinlocks (as shipped) | ~850 → ~52,500 | 5.9 → 8.4 s |
-| hardware spinlocks | ~850 → ~850 | 5.8 → 5.8 s |
+| software spinlocks (as shipped) | ~850 → ~52,500 | 3.33 → 4.38 s |
+| hardware spinlocks | ~850 → ~850 | 3.31 → 3.31 s |
 
 The same with core 1 busy: ~44,100 against ~860. With hardware spinlocks
 poll sleeps exactly as it does on RP2040. That build isn't a fix, because
 it brings E2 back.
+
+## The fix (`firmware/rp2/e2-safe-spinlock.patch`)
+
+The pico-sdk keeps its software spinlocks. Only MicroPython's own mutexes
+in `ports/rp2/mutex_extra.{c,h}` change: the "nowait" recursive mutexes
+(`pendsv_mutex`, the GC mutex) and the atomic section's mutex. They guard
+their state with one hardware spinlock from the pico-sdk's E2-safe set
+(number 31, `MICROPY_RP2_MUTEX_HW_SPIN_LOCK_NUM`), taken by reading its SIO
+register, which posts no event. That needs a copy of
+`recursive_mutex_try_enter()` on that lock. With software spinlocks
+selected, nothing else in the pico-sdk touches the hardware ones. The bootrom's
+locks are separate. On RP2040 it compiles to the same pico-sdk calls as before.
+
+It sits on top of [rp2-atomic-section-sev.md](rp2-atomic-section-sev.md)'s
+`atomic-nowait.patch`; the two together fix both spins. The spinlock helpers
+must be `__force_inline`. Left as `static inline`, GCC emitted them once in
+flash, and every GC lock from a RAM function went out through a veneer: an
+allocating loop on core 1 ran 9 % slower on RP2040.
+
+Tested on the W6100-EVB-Pico2 (WIZnet's v1.29 lwIP build) and the
+W5500-EVB-Pico (stock v1.29.0 source, TOE mode), 2026-11-21:
+
+| | stock | `PICO_USE_SW_SPIN_LOCKS=0` | both patches |
+|---|---|---|---|
+| RP2350, `ioctl`/s with an lwIP socket, core 1 busy | ~44,100 | ~860 | ~850 |
+| RP2350, `ioctl`/s with an atomic-section pollable, core 1 busy | ~34,500 | ~32,600 | ~851 |
+| RP2350, core-1 loop, no socket → socket | 3.33 → 4.38 s | 3.31 → 3.31 s | 3.38 → 3.38 s |
+| RP2350, `pump-bench` flag pump, no socket → socket | 1.03 → 1.35 s | – | 1.04 → 1.04 s |
+| RP2040, `ioctl`/s with a TOE socket, core 1 busy | ~17,600 | – | ~832 |
+| RP2040, core-1 loop, no socket → socket | 6.37 → 8.31 s | – | 6.36 → 6.42 s |
+
+The core-1 loops don't allocate (`x = (x + i) & 0xFFFF`).
+
+- **Mutual exclusion:** both cores increment a counter inside
+  `disable_irq()`/`enable_irq()` 200,000 times each. Nothing is lost:
+  2.90 s on RP2350 (3.22 s stock), 5.09 s on RP2040 (6.24 s stock).
+- **mpexec's soak** (`--profile common`, 10 min, W6100, lwIP): 0 errors, no
+  events, 4.4 jobs/s per kind against 2.9 on WIZnet's 1.27 lwIP build, echo
+  62.3 KB/s against 47.9, RTT p99 64 ms, heartbeat worst 38 ms
+  (`soak-logs/20261121-102524-w6100-lwip-e2-safe-inlined-common`).
+- **Not tested:** the RISC-V build, and the Pico 2 W (CYW43). The patch
+  doesn't depend on the network driver.
 
 ## Draft for upstream
 
@@ -91,8 +135,8 @@ sleeping between its internal passes. It still returns at the normal rate,
 but a Python object registered beside the socket has its `ioctl` called
 about 40,000–63,000 times a second, against about 850 without the socket.
 So core 0 runs flat out whenever a socket is open. That costs power, and it
-slows anything on core 1: an allocation-free loop there takes up to 2.7× as
-long. asyncio waits on `select.poll`, so every asyncio program with a socket
+slows anything on core 1: a loop there takes up to 2.7× as long, and 1.3×
+even when it doesn't allocate. asyncio waits on `select.poll`, so every asyncio program with a socket
 open is affected.
 
 **Reproduction** (Pico 2 W; the W6100 board shows the same with `network.WIZNET6K`)
@@ -149,17 +193,20 @@ socket=1 ipoll/s=200 ioctl/s=58960
 multiply. Two network drivers spin on RP2350: CYW43 (Pico 2 W) and WIZnet
 over SPI (W6100).
 
-**Effect on the other core.** An allocation-free loop on core 1
-(`_thread`), while core 0 calls `ipoll(5)` on an `asyncio.ThreadSafeFlag`,
-alone and then with the socket added:
+**Effect on the other core.** A loop on core 1 (`_thread`), timed while
+core 0 calls `ipoll(5)` on an `asyncio.ThreadSafeFlag`, alone and then with
+the socket added. On the Pico 2 W the loop was `x += i * i` 300,000 times,
+which allocates a bignum on most passes. On the W6100 it's also
+`x = (x + i) & 0xFFFF` a million times, which doesn't allocate at all:
 
-| Board | Firmware | Flag | Flag + socket |
-|---|---|---|---|
-| Pico 2 W (Arm) | v1.28.0 | 5.9 s | 16.1 s |
-| Pico 2 W (Arm) | v1.29.0 | 5.9 s | 9.0 s |
-| Pico 2 W (Arm) | v1.30.0-preview.298 | 5.8 s | 8.8 s |
-| Pico 2 W (RISC-V) | v1.30.0-preview.298 | 5.4 s | 9.2 s |
-| W6100-EVB-Pico2 | WIZnet v1.29.0 | 5.9 s | 8.4 s |
+| Board | Firmware | Loop | Flag | Flag + socket |
+|---|---|---|---|---|
+| Pico 2 W (Arm) | v1.28.0 | allocating | 5.9 s | 16.1 s |
+| Pico 2 W (Arm) | v1.29.0 | allocating | 5.9 s | 9.0 s |
+| Pico 2 W (Arm) | v1.30.0-preview.298 | allocating | 5.8 s | 8.8 s |
+| Pico 2 W (RISC-V) | v1.30.0-preview.298 | allocating | 5.4 s | 9.2 s |
+| W6100-EVB-Pico2 | WIZnet v1.29.0 | allocating | 5.9 s | 8.4 s |
+| W6100-EVB-Pico2 | WIZnet v1.29.0 | allocation-free | 3.33 s | 4.38 s |
 
 **Cause (confirmed by building with hardware spinlocks)**
 
@@ -183,17 +230,35 @@ To check, we built the same source (WIZnet's v1.29.0 for the
 W6100-EVB-Pico2, pico-sdk 2.3.0) a second time with
 `PICO_USE_SW_SPIN_LOCKS=0`. Nothing else changed:
 
-| Build | `ioctl`/s, no socket → socket | core-1 loop, flag → flag + socket |
+| Build | `ioctl`/s, no socket → socket | allocation-free core-1 loop, flag → flag + socket |
 |---|---|---|
-| default (software spinlocks) | ~850 → ~52,500 | 5.9 → 8.4 s |
-| `PICO_USE_SW_SPIN_LOCKS=0` | ~850 → ~850 | 5.8 → 5.8 s |
+| default (software spinlocks) | ~850 → ~52,500 | 3.33 → 4.38 s |
+| `PICO_USE_SW_SPIN_LOCKS=0` | ~850 → ~850 | 3.31 → 3.31 s |
 
-That build brings E2 back, so it isn't the fix. Possible fixes: give
-`pendsv_mutex` a hardware spinlock whose number doesn't alias a writable
-SIO register (the pico-sdk lists 5–7, 10–11 and 26–31), or keep the lwIP
-lock's fast path from taking a spinlock at all. We haven't tried either.
-The rp2 atomic section's mutex (`atomic_mutex`) sits on a software spinlock
-too, and needs the same fix (#<rp2-atomic-section-sev>).
+That build brings E2 back, so it isn't the fix.
+
+**A fix that keeps E2's workaround** (patch attached, `e2-safe-spinlock.patch`,
+on top of the one in #<rp2-atomic-section-sev>; tested on Arm, not RISC-V)
+
+The pico-sdk keeps software spinlocks. Only MicroPython's own mutexes in
+`ports/rp2/mutex_extra.{c,h}` change: the "nowait" recursive mutexes
+(`pendsv_mutex`, the GC mutex) and the atomic section's mutex guard their
+state with one hardware spinlock from the E2-safe set (31), taken by reading
+its SIO register, which posts no event. With software spinlocks selected
+nothing else in the pico-sdk uses the hardware ones. On RP2040 the patch
+compiles to the same pico-sdk calls as before. The helpers are
+`__force_inline`, because otherwise GCC put them in flash behind veneers and
+the GC mutex got slower.
+
+On the W6100-EVB-Pico2 with WIZnet's v1.29.0 lwIP build:
+
+| Build | `ioctl`/s with a socket, core 1 busy | allocation-free core-1 loop, flag → flag + socket |
+|---|---|---|
+| default | ~44,100 | 3.33 → 4.38 s |
+| with the patch | ~854 | 3.38 → 3.38 s |
+
+Both cores taking the atomic section 200,000 times each lose no increments.
+A 10-minute mixed load (threads, GC, lwIP echo traffic) ran with no errors.
 We're happy to test a branch on these boards.
 
 ---

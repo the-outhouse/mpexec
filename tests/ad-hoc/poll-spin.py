@@ -59,7 +59,7 @@ def busy():                    # core 1: spin until told to stop
 def timed(n):                  # core 1: one allocation-free loop, timed
     t = time.ticks_ms(); x = 0
     for i in range(n):
-        x += i * i
+        x = (x + i) & 0xFFFF    # stays a small int: no allocation, no GC lock
     state["ms"] = time.ticks_diff(time.ticks_ms(), t)
     state["done"] = True
 
@@ -86,7 +86,7 @@ for with_sock in (False, True):
             state["run"] = False; join()
         print("SPIN socket=%d core1=%d ipoll/s=%d ioctl/s=%d" % (with_sock, core1, calls, c.n))
 
-N = 300000
+N = 1000000
 for with_sock in (False, True):
     flag = asyncio.ThreadSafeFlag()
     p = select.poll(); p.register(flag, select.POLLIN)

@@ -50,7 +50,7 @@ which the W6100 boards use; `network_wiznet5k.c` has the same code.
    `ports/rp2/mutex_extra.c`) sends a SEV, so poll's WFE returns at once.
    With a listening socket in the poll set, poll then makes 14,000–27,000
    passes a second, each reading the chip over SPI, and an allocation-free
-   loop on core 1 runs 33–60 % slower. It happens on RP2040 (W5500) as well
+   loop on core 1 runs 23 % (W6100) to 39 % (W5500) slower. It happens on RP2040 (W5500) as well
    as RP2350 (W6100), and building with hardware spinlocks doesn't change
    it, so it isn't [rp2350-poll-spin.md](rp2350-poll-spin.md). It's
    MicroPython's ([rp2-atomic-section-sev.md](rp2-atomic-section-sev.md));

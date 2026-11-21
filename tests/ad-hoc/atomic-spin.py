@@ -34,7 +34,7 @@ def busy():
 def timed(n):
     t = time.ticks_ms(); x = 0
     for i in range(n):
-        x += i * i
+        x = (x + i) & 0xFFFF    # stays a small int: no allocation, no GC lock
     state["ms"] = time.ticks_diff(time.ticks_ms(), t)
     state["done"] = True
 
@@ -60,7 +60,7 @@ for cls in (Plain, Atomic):
             state["run"] = False; join()
         print("SPIN %-6s core1=%d ipoll/s=%d ioctl/s=%d" % (cls.__name__, core1, calls, c.n))
 
-N = 300000
+N = 1000000
 for cls in (Plain, Atomic):
     p = select.poll(); p.register(cls(), select.POLLIN)
     runs = []

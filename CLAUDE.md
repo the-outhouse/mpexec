@@ -28,7 +28,8 @@ is the dev/test host. Pure Python, no build step.
   and `src/main.py` put `src/lib` on the path to match.
 - `src/main.py` — demo: loop lag per backend under a CPU-bound job.
 - `tests/lib/mpexec/*Test.py` — unittest suite. `tests/ad-hoc/` holds on-device
-  scripts (`probe-caps.py`, `gc-stall.py`, `gc-tuning.py`, `parallel-check.py`,
+  scripts, listed with what each one tells you in `tests/ad-hoc/README.md`
+  (keep it current when adding one) (`probe-caps.py`, `gc-stall.py`, `gc-tuning.py`, `parallel-check.py`,
   `gc-soak.py`, `alloc-cost.py`, `gc-race.py`, `grow-race.py`), plus the long soak:
   `long-soak.py` runs on the board and `long-soak-host.py` drives it from the
   host (`--profile common` for the same load on every board); `sensor-node.py`
@@ -55,9 +56,11 @@ is the dev/test host. Pure Python, no build step.
   on the W6100-EVB-Pico2 and W5500-EVB-Pico). `build.sh` also builds the
   unpatched lwIP firmware (`STACK=lwip`) and RP2350 hardware-spinlock
   variants (`SW_SPIN_LOCKS=0`, for testing only), stock MicroPython v1.29.0
-  (`UPSTREAM=1`) and any extra patch (`EXTRA_PATCH=`, such as
-  `firmware/rp2/atomic-nowait.patch`, the fix in
-  `docs/issues/rp2-atomic-section-sev.md`) (podman; build cache in
+  (`UPSTREAM=1`) and extra patches (`EXTRA_PATCH="a.patch b.patch"`):
+  `firmware/rp2/atomic-nowait.patch` (the fix in
+  `docs/issues/rp2-atomic-section-sev.md`) and, on top of it,
+  `firmware/rp2/e2-safe-spinlock.patch` (the fix in
+  `docs/issues/rp2350-poll-spin.md`) (podman; build cache in
   `firmware/rp2/build/`).
 - `docs/boards/` — the per-board results tables (`README.md`), how to test a
   new board (`testing.md`, the `--profile common` soak) and how to build the

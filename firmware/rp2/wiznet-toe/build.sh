@@ -9,7 +9,8 @@
 #   SW_SPIN_LOCKS=0 ...                               # RP2350 hardware spinlocks
 #
 #   UPSTREAM=1 PATCH=0 BOARD=W5500_EVB_PICO ...       # stock MicroPython v1.29.0 instead
-#   EXTRA_PATCH=firmware/rp2/atomic-nowait.patch ...  # one more patch on top
+#   EXTRA_PATCH="firmware/rp2/atomic-nowait.patch firmware/rp2/e2-safe-spinlock.patch" ...
+#                                                     # more patches on top, in order
 #
 # The image lands in firmware/rp2/build/[UPSTREAM-]<TOE|LWIP>-<BOARD>-<patched|stock>[-hwspin].uf2.
 # UPSTREAM=1 builds micropython/micropython at v1.29.0 (source cached in
@@ -72,10 +73,10 @@ else
     PREFIX=LWIP    # the board as WIZnet ships it; the patch only touches TOE code
     grep -q '^set(MICROPY_PY_LWIP 1)' "$BOARD_CMAKE"
 fi
-if [ -n "${EXTRA_PATCH:-}" ]; then    # another patch on top, eg ../atomic-nowait.patch
-    git -C "$SRC" apply "$(realpath "$EXTRA_PATCH")"
-    LABEL="$LABEL-$(basename "$EXTRA_PATCH" .patch)"
-fi
+for extra in ${EXTRA_PATCH:-}; do    # more patches on top, in order (space-separated)
+    git -C "$SRC" apply "$(realpath "$extra")"
+    LABEL="$LABEL-$(basename "$extra" .patch)"
+done
 if [ "$SW_SPIN_LOCKS" = 0 ]; then
     echo 'list(APPEND MICROPY_DEF_BOARD PICO_USE_SW_SPIN_LOCKS=0)' >> "$BOARD_CMAKE"
     LABEL="$LABEL-hwspin"

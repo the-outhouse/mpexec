@@ -15,9 +15,10 @@ and `tests/ad-hoc/`; the issue file links to it rather than repeating it.
   asyncio's poll stops sleeping while an lwIP socket is open, so core 0 runs
   flat out and core 1 slows by up to 2.7×. Still in the v1.30.0 nightly, Arm
   and RISC-V. Cause confirmed: the pico-sdk's software spinlocks (erratum E2)
-  set the event bit, and a build with hardware spinlocks doesn't spin.
-  mpexec works around its share (the timer pump). **Status:** draft, not
-  filed.
+  set the event bit. Fix tested on the W6100: MicroPython's own mutexes on
+  one E2-safe hardware spinlock (`firmware/rp2/e2-safe-spinlock.patch`), the
+  rest left on software spinlocks. mpexec works around its share (the timer
+  pump). **Status:** draft, not filed.
 - [gc-split-heap-auto-lock.md](gc-split-heap-auto-lock.md) — MicroPython,
   `py/gc.c`: with split-heap-auto and no GIL, growing the heap ran unlocked
   and then released a GC lock it didn't hold, so both cores could take the
@@ -53,7 +54,8 @@ and `tests/ad-hoc/`; the issue file links to it rather than repeating it.
   pollable) makes poll spin, ~24,000–35,000 passes a second, and core 1
   runs up to 1.6× slower. RP2040 and RP2350. A no-network repro on stock
   v1.29.0, and a fix tested on both chips (`firmware/rp2/atomic-nowait.patch`;
-  RP2350 also needs the poll-spin fix). **Status:** draft, not filed.
+  RP2350 also needs the poll-spin fix; the two are tested together).
+  **Status:** draft, not filed.
 
 ## Candidates
 

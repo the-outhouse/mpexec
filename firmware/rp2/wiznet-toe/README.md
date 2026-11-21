@@ -138,7 +138,7 @@ checking every byte), per client:
   worst 50–56 ms.
 - Cost: with a listening socket in the poll set, poll wakes about 1,000
   times a second while waiting. An allocation-free loop on core 1 runs 1.7 %
-  slower with the socket open, against 33 % on stock TOE (which spins).
+  slower with the socket open, against 23 % on stock TOE (which spins).
 
 ## Results (W5500-EVB-Pico-PoE, 2026-11-20)
 
@@ -157,8 +157,9 @@ sockets, 2 KB each way). It applies and builds unchanged.
 - `toe-poll.py`: all six host cases pass (held, byeclose, peerclose,
   silent, four, serial), as on the W6100.
 - `poll-spin.py` with a listening socket and core 1 busy: ~1,800 `ioctl`/s
-  (stock TOE: ~13,900). The core-1 loop runs 7 % slower with the socket open
-  (stock TOE: 60 %); the 1 kHz wake costs more on the slower chip.
+  (stock TOE: ~13,900). An allocation-free core-1 loop runs 3.5 % slower
+  with the socket open (stock TOE: 39 %); the 1 kHz wake costs more on the
+  slower chip.
 - mpexec's soak (`--profile common`), 10 min each, 0 errors, no events:
 
   | | stock 1.29 lwIP (1 h) | patched TOE, 2 clients | patched TOE, 4 clients |

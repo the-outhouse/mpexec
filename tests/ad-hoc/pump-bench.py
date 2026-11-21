@@ -15,7 +15,7 @@ from mpexec.compat import asyncio
 def noalloc(n):
     t = time.ticks_ms(); x = 0
     for i in range(n):
-        x += i * i
+        x = (x + i) & 0xFFFF    # stays a small int: no allocation, no GC lock
     return time.ticks_diff(time.ticks_ms(), t)
 
 def nop():

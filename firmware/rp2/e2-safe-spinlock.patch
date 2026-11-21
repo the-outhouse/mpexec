@@ -1,0 +1,158 @@
+diff --git a/ports/rp2/mutex_extra.c b/ports/rp2/mutex_extra.c
+index 0489c01..242795a 100644
+--- a/ports/rp2/mutex_extra.c
++++ b/ports/rp2/mutex_extra.c
+@@ -12,34 +12,55 @@
+ uint32_t __time_critical_func(recursive_mutex_enter_blocking_and_disable_interrupts)(recursive_mutex_t * mtx) {
+     lock_owner_id_t caller = lock_get_caller_owner_id();
+     do {
+-        uint32_t save = spin_lock_blocking(mtx->core.spin_lock);
++        uint32_t save = mp_mutex_spin_lock(mtx);
+         if (mtx->owner == caller || !lock_is_owner_id_valid(mtx->owner)) {
+             mtx->owner = caller;
+             uint __unused total = ++mtx->enter_count;
+-            spin_unlock_unsafe(mtx->core.spin_lock);
++            mp_mutex_spin_unlock_unsafe(mtx);
+             assert(total); // check for overflow
+             return save;
+         }
+         // Spin rather than WFE, so that the exit below needn't SEV (which
+         // would wake mp_wfe_or_timeout() in select.poll's wait).
+-        spin_unlock(mtx->core.spin_lock, save);
++        mp_mutex_spin_unlock(mtx, save);
+         tight_loop_contents();
+     } while (true);
+ }
+ 
+ void __time_critical_func(recursive_mutex_exit_and_restore_interrupts)(recursive_mutex_t * mtx, uint32_t save) {
+-    spin_lock_unsafe_blocking(mtx->core.spin_lock);
++    mp_mutex_spin_lock_unsafe(mtx);
+     assert(lock_is_owner_id_valid(mtx->owner));
+     assert(mtx->enter_count);
+     if (!--mtx->enter_count) {
+         mtx->owner = LOCK_INVALID_OWNER_ID;
+     }
+     // No SEV: a waiter in the enter above spins rather than WFEs.
+-    spin_unlock(mtx->core.spin_lock, save);
++    mp_mutex_spin_unlock(mtx, save);
++}
++
++// A copy of the pico-sdk's recursive_mutex_try_enter(), on the spinlock above.
++bool __time_critical_func(recursive_mutex_nowait_try_enter)(recursive_mutex_nowait_t * wrapper, uint32_t *owner_out) {
++    recursive_mutex_t *mtx = &wrapper->mutex;
++    bool entered;
++    lock_owner_id_t caller = lock_get_caller_owner_id();
++    uint32_t save = mp_mutex_spin_lock(mtx);
++    if (!lock_is_owner_id_valid(mtx->owner) || mtx->owner == caller) {
++        mtx->owner = caller;
++        uint __unused total = ++mtx->enter_count;
++        assert(total); // check for overflow
++        entered = true;
++    } else {
++        if (owner_out) {
++            *owner_out = (uint32_t)mtx->owner;
++        }
++        entered = false;
++    }
++    mp_mutex_spin_unlock(mtx, save);
++    return entered;
+ }
+ 
+ void __time_critical_func(recursive_mutex_nowait_enter_blocking)(recursive_mutex_nowait_t * mtx) {
+-    while (!recursive_mutex_try_enter(&mtx->mutex, NULL)) {
++    while (!recursive_mutex_nowait_try_enter(mtx, NULL)) {
+         tight_loop_contents();
+     }
+ }
+@@ -48,11 +69,11 @@ void __time_critical_func(recursive_mutex_nowait_exit)(recursive_mutex_nowait_t
+     recursive_mutex_t *mtx = &wrapper->mutex;
+     // Rest of this function is a copy of recursive_mutex_exit(), with
+     // lock_internal_spin_unlock_with_notify() removed.
+-    uint32_t save = spin_lock_blocking(mtx->core.spin_lock);
++    uint32_t save = mp_mutex_spin_lock(mtx);
+     assert(lock_is_owner_id_valid(mtx->owner));
+     assert(mtx->enter_count);
+     if (!--mtx->enter_count) {
+         mtx->owner = LOCK_INVALID_OWNER_ID;
+     }
+-    spin_unlock(mtx->core.spin_lock, save);
++    mp_mutex_spin_unlock(mtx, save);
+ }
+diff --git a/ports/rp2/mutex_extra.h b/ports/rp2/mutex_extra.h
+index 9cef2d6..514b57e 100644
+--- a/ports/rp2/mutex_extra.h
++++ b/ports/rp2/mutex_extra.h
+@@ -28,6 +28,62 @@
+ 
+ #include "pico/mutex.h"
+ 
++// The spinlock that guards MicroPython's own mutexes (the atomic section's and
++// the "nowait" ones below). On RP2350 the pico-sdk uses software spinlocks
++// because of erratum RP2350-E2, and taking one sets this core's event flag
++// (LDAEX/STREX), so a WFE right after returns at once. These mutexes are taken
++// inside select.poll's wait (lwIP's lock, the atomic section), where that turns
++// mp_wfe_or_timeout() into a spin. So they use one hardware spinlock from the
++// set the pico-sdk lists as E2-safe (5-7, 10-11, 26-31) instead: with software
++// spinlocks selected, nothing else in the pico-sdk uses the hardware ones.
++#if PICO_RP2350 && PICO_USE_SW_SPIN_LOCKS
++#ifndef MICROPY_RP2_MUTEX_HW_SPIN_LOCK_NUM
++#define MICROPY_RP2_MUTEX_HW_SPIN_LOCK_NUM (31)
++#endif
++#define MP_MUTEX_HW_SPIN_LOCK ((io_rw_32 *)(SIO_BASE + SIO_SPINLOCK0_OFFSET + 4 * MICROPY_RP2_MUTEX_HW_SPIN_LOCK_NUM))
++
++__force_inline static void mp_mutex_spin_lock_unsafe(recursive_mutex_t *mtx) {
++    (void)mtx;
++    while (!*MP_MUTEX_HW_SPIN_LOCK) { // reading claims the lock, and posts no event
++        tight_loop_contents();
++    }
++    __mem_fence_acquire();
++}
++
++__force_inline static void mp_mutex_spin_unlock_unsafe(recursive_mutex_t *mtx) {
++    (void)mtx;
++    __mem_fence_release();
++    *MP_MUTEX_HW_SPIN_LOCK = 0;
++}
++
++__force_inline static uint32_t mp_mutex_spin_lock(recursive_mutex_t *mtx) {
++    uint32_t save = save_and_disable_interrupts();
++    mp_mutex_spin_lock_unsafe(mtx);
++    return save;
++}
++
++__force_inline static void mp_mutex_spin_unlock(recursive_mutex_t *mtx, uint32_t save) {
++    mp_mutex_spin_unlock_unsafe(mtx);
++    restore_interrupts_from_disabled(save);
++}
++#else
++__force_inline static void mp_mutex_spin_lock_unsafe(recursive_mutex_t *mtx) {
++    spin_lock_unsafe_blocking(mtx->core.spin_lock);
++}
++
++__force_inline static void mp_mutex_spin_unlock_unsafe(recursive_mutex_t *mtx) {
++    spin_unlock_unsafe(mtx->core.spin_lock);
++}
++
++__force_inline static uint32_t mp_mutex_spin_lock(recursive_mutex_t *mtx) {
++    return spin_lock_blocking(mtx->core.spin_lock);
++}
++
++__force_inline static void mp_mutex_spin_unlock(recursive_mutex_t *mtx, uint32_t save) {
++    spin_unlock(mtx->core.spin_lock, save);
++}
++#endif
++
+ uint32_t recursive_mutex_enter_blocking_and_disable_interrupts(recursive_mutex_t *mtx);
+ void recursive_mutex_exit_and_restore_interrupts(recursive_mutex_t *mtx, uint32_t save);
+ 
+@@ -48,9 +104,7 @@ static inline void recursive_mutex_nowait_init(recursive_mutex_nowait_t *mtx) {
+     recursive_mutex_init(&mtx->mutex);
+ }
+ 
+-static inline bool recursive_mutex_nowait_try_enter(recursive_mutex_nowait_t *mtx, uint32_t *owner_out) {
+-    return recursive_mutex_try_enter(&mtx->mutex, owner_out);
+-}
++bool recursive_mutex_nowait_try_enter(recursive_mutex_nowait_t *mtx, uint32_t *owner_out);
+ 
+ void recursive_mutex_nowait_enter_blocking(recursive_mutex_nowait_t *mtx);
+ void recursive_mutex_nowait_exit(recursive_mutex_nowait_t *mtx);
