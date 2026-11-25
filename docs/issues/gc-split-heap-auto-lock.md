@@ -32,12 +32,12 @@ firmware. The full story is in
 
 ## What it means here
 
-- `firmware/esp32/mpexec-parallel.patch` carries its own fix, which is
+- The fork's `esp32-mpexec-parallel` branch carries its own fix, which is
   equivalent to the upstream one. Both keep the GC lock held from the failed
   search through `gc_try_add_heap()` and the retried search, and release it
   only on the paths that leave the loop.
-- **When the patch is rebased onto a version with `578d35d4`** (v1.30.0, or a
-  nightly after 2026-11-17), drop the patch's `gc_alloc()` hunk, because it
+- **When the branch is rebased onto a version with `578d35d4`** (v1.30.0, or a
+  nightly after 2026-11-17), drop the branch's `gc_alloc()` change, because it
   will conflict with the upstream code. Then rerun `tests/ad-hoc/grow-race.py`
   on the P4 to confirm the upstream fix holds under the no-GIL build. Before
   the fix, 3 of 6 runs failed; with ours, 8 of 8 ran clean.

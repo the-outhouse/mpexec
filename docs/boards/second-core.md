@@ -20,7 +20,7 @@ for the decision.
 | ESP32-S3 | 2× Xtensa | Should work, with the same Xtensa code as the classic ESP32. Not built yet. |
 | S2, C2, C3, C5, C6, H2 | 1 | No. There's no second core. Stock is already the right build, and mpexec reads it as `timesliced`. |
 
-## What the patch does
+## What the firmware changes
 
 The `esp32-mpexec-parallel` branch of
 [the-outhouse/micropython](https://github.com/the-outhouse/micropython), on
@@ -46,7 +46,10 @@ The full list, and why each change is there, is in
 
 ## Build and flash a supported board
 
-Needs podman (or `RUNTIME=docker`). The first build takes about 10 minutes.
+Prebuilt images for the ESP32-P4 (`PRE_REV3`) and the classic ESP32 are
+attached to the fork's [`v1.29.0-mpexec.1`](https://github.com/the-outhouse/micropython/releases/tag/v1.29.0-mpexec.1) release; flash
+one as below in place of the built file. To build, you need podman (or
+`RUNTIME=docker`). The first build takes about 10 minutes.
 
 ```shell
 # ESP32-P4, pre-rev3 silicon (the Olimex DevKit is v1.3)
@@ -103,7 +106,7 @@ are covered.
 ## Freezing the Outhouse Framework into it
 
 The Outhouse Framework's freeze tool builds its own firmware. For a
-second-core board it has to start from this patched tree, and it must keep
+second-core board it has to start from the fork's `mpexec-v1.29`, and it must keep
 `mpexec parallel` in `MICROPY_HW_BOARD_NAME`. mpexec itself doesn't need
 freezing ([../todos/tooling.md](../todos/tooling.md)).
 

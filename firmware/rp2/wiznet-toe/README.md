@@ -8,7 +8,9 @@ But WIZnet's socket driver can't serve concurrent connections from asyncio
 ([../../../docs/issues/wiznet-toe-sockets.md](../../../docs/issues/wiznet-toe-sockets.md)).
 The fix is the `wiznet-toe-sockets` branch of
 [the-outhouse/micropython](https://github.com/the-outhouse/micropython), in
-`extmod/network_wiznet6k.c` (also in this folder as `toe-sockets.patch`).
+`extmod/network_wiznet6k.c`. Images for the W6100-EVB-Pico2 and
+W5500-EVB-Pico, with the rp2 fixes too, are attached to the fork's
+[`v1.29.0-wiznet-mpexec.1`](https://github.com/the-outhouse/micropython/releases/tag/v1.29.0-wiznet-mpexec.1) release.
 
 **Status:** tested on the W6100-EVB-Pico2 (2026-11-19, including a 10 h
 soak) and the W5500-EVB-Pico-PoE (2026-11-20), not yet offered to
@@ -42,7 +44,7 @@ tag. To try a change, commit it on a branch of the fork and build that.
 Every WIZnet board in WIZnet's source, the W5500 and W5100S ones included,
 builds `extmod/network_wiznet6k.c` (`network.WIZNET6K`), so the fix
 applies to all of them. Stock MicroPython's W5500 and W5100S boards use the
-older `network_wiznet5k.c` (`network.WIZNET5K`) instead, which this patch
+older `network_wiznet5k.c` (`network.WIZNET5K`) instead, which the fix
 doesn't touch. In TOE mode that driver can't serve asyncio at all: its
 `settimeout()` is a TODO that always raises `EINVAL`, so `setblocking(False)`
 fails. `SW_SPIN_LOCKS=0` is only for testing
@@ -64,7 +66,7 @@ import network
 nic = network.WIZNET6K(); nic.active(True); nic.ifconfig("dhcp")
 ```
 
-## What the patch changes
+## What the fix changes
 
 All in the TOE half of `extmod/network_wiznet6k.c`; the lwIP build is
 untouched.
@@ -154,8 +156,8 @@ checking every byte), per client:
 
 ## Results (W5500-EVB-Pico-PoE, 2026-11-20)
 
-The same patch, `BOARD=W5500_EVB_PICO` (RP2040 at 125 MHz, W5500: 8
-sockets, 2 KB each way). It applies and builds unchanged.
+The same fix, `BOARD=W5500_EVB_PICO` (RP2040 at 125 MHz, W5500: 8
+sockets, 2 KB each way). It builds unchanged.
 
 - `echo-stall.py`, 30 s per case, every byte back, no write over 2 ms:
 

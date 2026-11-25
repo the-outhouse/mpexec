@@ -1,9 +1,9 @@
 # A cheaper GC lock for the no-GIL esp32 firmware
 
 **Status:** DONE 2026-11-15 (captured 2026-11-15). The spin lock is in
-`mpexec-parallel.patch`, and every "done when" item is met. The hours-long soak
+the fork's `esp32-mpexec-parallel` branch, and every "done when" item is met. The hours-long soak
 continues in [esp32-pinned-core.md](esp32-pinned-core.md).
-**Area:** `firmware/esp32/mpexec-parallel.patch` (`ports/esp32/mpthreadport.[ch]`)
+**Area:** the fork's `esp32-mpexec-parallel` branch (`ports/esp32/mpthreadport.[ch]`)
 **Relates to:** [esp32-pinned-core.md](esp32-pinned-core.md#results-on-the-olimex-esp32-p4-devkit-2026-11-15),
 [../../firmware/esp32/README.md](../../firmware/esp32/README.md)
 

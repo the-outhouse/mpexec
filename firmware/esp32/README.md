@@ -6,9 +6,12 @@ this build, mpexec's `ThreadBackend` runs Python on core 0 in parallel with
 the asyncio loop, as it does on rp2. It is an experiment
 (`docs/todos/esp32-pinned-core.md`), not a supported port. The how-to, and
 which chips it's for, is `docs/boards/second-core.md`. This file is the
-reference for what the patch changes.
+reference for what the firmware changes.
 
-The patch is against MicroPython's `esp32` port, which covers every chip.
+Prebuilt images for both boards are attached to the fork's
+[`v1.29.0-mpexec.1`](https://github.com/the-outhouse/micropython/releases/tag/v1.29.0-mpexec.1) release.
+
+The change is to MicroPython's `esp32` port, which covers every chip.
 Each board gets an `MPEXEC` variant. There are two so far: the ESP32-P4
 (`ESP32_GENERIC_P4`, `PRE_REV3_MPEXEC`, the default) and the classic ESP32.
 
@@ -17,7 +20,7 @@ firmware/esp32/build.sh     # podman + espressif/idf:v5.5.2, ~10 min cold
 esptool --port /dev/ttyACM0 --baud 460800 write-flash 0x2000 firmware/esp32/build/firmware-ESP32_GENERIC_P4-PRE_REV3_MPEXEC.bin
 ```
 
-The same patch also builds for the classic dual-core ESP32 (tested on a D1
+The same source also builds for the classic dual-core ESP32 (tested on a D1
 mini ESP32, ESP32-D0WD-V3, 2026-11-18). There core 0 also runs the WiFi
 stack, so it is the worst case, not the target:
 
@@ -37,14 +40,14 @@ the same offset. Each is from micropython.org:
 | `ESP32_GENERIC-20260824-v1.29.0.bin` | classic ESP32 | 0x1000 | `e67ad601…bd95f6` |
 | `ESP32_GENERIC_C5-20260824-v1.29.0.bin` | C5 (single core, stock only) | 0x2000 | `24a9d43e…bdc77d0` |
 
-## What the patch changes (`mpexec-parallel.patch`)
+## What the branch changes
 
 The source is the `esp32-mpexec-parallel` branch of
 [the-outhouse/micropython](https://github.com/the-outhouse/micropython),
 merged into `mpexec-v1.29`. `build.sh` checks out `REF` (default
 `mpexec-v1.29`; see `../fork-checkout.sh`) into `build/micropython`. Built
-from `mpexec-v1.29` (`fb3c5ba0c`), both variants match the patch-built
-results (2026-11-25): `probe()` reads `parallel`, and `parallel-check.py`
+from `mpexec-v1.29` (`fb3c5ba0c`, the release), both variants pass
+(2026-11-25): `probe()` reads `parallel`, and `parallel-check.py`
 gives 1.99× / 1.90× on the P4 and 1.38× / 1.71× on the D1 mini.
 
 All of it is opt-in. A build without the new variant behaves exactly as stock.

@@ -2,7 +2,7 @@
 
 **Status:** draft, not filed. Cause confirmed with a build (2026-11-20), and
 a fix that keeps E2's software spinlocks tested on the W6100-EVB-Pico2
-(2026-11-21, `firmware/rp2/e2-safe-spinlock.patch`) and the Pico 2 W
+(2026-11-21, the fork's `rp2350-e2-safe-spinlock` branch) and the Pico 2 W
 (2026-11-25, the fork's `mpexec-v1.29`: `poll-spin.py` with a socket open
 ~850 passes/s against stock v1.29.0's ~54,000, and the core-1 loop 3.32 s
 with or without it, against 3.42 → 4.65 s).
@@ -73,7 +73,7 @@ The same with core 1 busy: ~44,100 against ~860. With hardware spinlocks
 poll sleeps exactly as it does on RP2040. That build isn't a fix, because
 it brings E2 back.
 
-## The fix (`firmware/rp2/e2-safe-spinlock.patch`)
+## The fix (branch `rp2350-e2-safe-spinlock`)
 
 The pico-sdk keeps its software spinlocks. Only MicroPython's own mutexes
 in `ports/rp2/mutex_extra.{c,h}` change: the "nowait" recursive mutexes
@@ -86,7 +86,8 @@ selected, nothing else in the pico-sdk touches the hardware ones. The bootrom's
 locks are separate. On RP2040 it compiles to the same pico-sdk calls as before.
 
 It sits on top of [rp2-atomic-section-sev.md](rp2-atomic-section-sev.md)'s
-`atomic-nowait.patch`; the two together fix both spins. The spinlock helpers
+`rp2-atomic-nowait`; the two together fix both spins, and both are in the
+fork's `v1.29.0-mpexec.1` release. The spinlock helpers
 must be `__force_inline`. Left as `static inline`, GCC emitted them once in
 flash, and every GC lock from a RAM function went out through a veneer: an
 allocating loop on core 1 ran 9 % slower on RP2040.
@@ -94,7 +95,7 @@ allocating loop on core 1 ran 9 % slower on RP2040.
 Tested on the W6100-EVB-Pico2 (WIZnet's v1.29 lwIP build) and the
 W5500-EVB-Pico (stock v1.29.0 source, TOE mode), 2026-11-21:
 
-| | stock | `PICO_USE_SW_SPIN_LOCKS=0` | both patches |
+| | stock | `PICO_USE_SW_SPIN_LOCKS=0` | both fixes |
 |---|---|---|---|
 | RP2350, `ioctl`/s with an lwIP socket, core 1 busy | ~44,100 | ~860 | ~850 |
 | RP2350, `ioctl`/s with an atomic-section pollable, core 1 busy | ~34,500 | ~32,600 | ~851 |
@@ -112,8 +113,10 @@ The core-1 loops don't allocate (`x = (x + i) & 0xFFFF`).
   events, 4.4 jobs/s per kind against 2.9 on WIZnet's 1.27 lwIP build, echo
   62.3 KB/s against 47.9, RTT p99 64 ms, heartbeat worst 38 ms
   (`soak-logs/20261121-102524-w6100-lwip-e2-safe-inlined-common`).
-- **Not tested:** the RISC-V build, and the Pico 2 W (CYW43). The patch
-  doesn't depend on the network driver.
+- **Pico 2 W** (CYW43 WiFi, `mpexec-v1.29`, 2026-11-25): with a socket
+  open, ~850 passes/s against stock v1.29.0's ~54,000, and the core-1 loop
+  3.32 s with or without the socket (stock: 3.42 → 4.65 s).
+- **Not tested:** the RISC-V build.
 
 ## Draft for upstream
 
@@ -240,15 +243,16 @@ W6100-EVB-Pico2, pico-sdk 2.3.0) a second time with
 
 That build brings E2 back, so it isn't the fix.
 
-**A fix that keeps E2's workaround** (patch attached, `e2-safe-spinlock.patch`,
-on top of the one in #<rp2-atomic-section-sev>; tested on Arm, not RISC-V)
+**A fix that keeps E2's workaround** (commit [`0bf17266c`](https://github.com/the-outhouse/micropython/commit/0bf17266c),
+on top of the one in #<rp2-atomic-section-sev>; we'll open it as a PR;
+tested on Arm, not RISC-V)
 
 The pico-sdk keeps software spinlocks. Only MicroPython's own mutexes in
 `ports/rp2/mutex_extra.{c,h}` change: the "nowait" recursive mutexes
 (`pendsv_mutex`, the GC mutex) and the atomic section's mutex guard their
 state with one hardware spinlock from the E2-safe set (31), taken by reading
 its SIO register, which posts no event. With software spinlocks selected
-nothing else in the pico-sdk uses the hardware ones. On RP2040 the patch
+nothing else in the pico-sdk uses the hardware ones. On RP2040 the change
 compiles to the same pico-sdk calls as before. The helpers are
 `__force_inline`, because otherwise GCC put them in flash behind veneers and
 the GC mutex got slower.

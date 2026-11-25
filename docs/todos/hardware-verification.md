@@ -237,7 +237,7 @@ What follows:
   (`tests/ad-hoc/poll-spin.py`): ~850 `ioctl`/s with a socket open instead
   of ~52,500, and an allocation-free core-1 loop takes 3.31 s with or
   without the socket (3.33 → 4.38 s on the same source as shipped). The fix
-  in that issue (`e2-safe-spinlock.patch`) gives the same, and with it
+  in that issue (`rp2350-e2-safe-spinlock`) gives the same, and with it
   `pump-bench.py`'s flag pump takes 1.04 s with a socket as without, the
   5 ms timer 1.06 s (as shipped: flag 1.03 → 1.35 s, timer 1.10 s). So once
   a fix ships, the flag is the better pump again. The Pico 2 W is the Outhouse Framework's

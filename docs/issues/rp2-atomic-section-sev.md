@@ -1,9 +1,9 @@
 # rp2: poll spins when its wait loop takes the atomic section with core 1 running
 
 **Status:** draft, not filed (2026-11-20), with a fix tested on RP2040 and
-RP2350 (`firmware/rp2/atomic-nowait.patch`; RP2350 also needs
-`e2-safe-spinlock.patch` from [rp2350-poll-spin.md](rp2350-poll-spin.md),
-tested 2026-11-21). Reproduced on stock v1.29.0
+RP2350 (the fork's `rp2-atomic-nowait` branch; RP2350 also needs
+`rp2350-e2-safe-spinlock` from [rp2350-poll-spin.md](rp2350-poll-spin.md),
+tested 2026-11-21; both are in the fork's `v1.29.0-mpexec.1` release). Reproduced on stock v1.29.0
 (micropython.org's W5500-EVB-Pico image, and v1.29.0 built in TOE mode) and
 WIZnet's v1.29 builds. To file at
 <https://github.com/micropython/micropython/issues>, beside
@@ -18,14 +18,14 @@ WIZnet's v1.29 builds. To file at
 - **Where that happens in practice:** WIZnet's TOE drivers take the atomic
   section around every chip access, so a TOE socket in the poll set spins
   poll. That's true of stock MicroPython's `network_wiznet5k.c` and of
-  WIZnet's `network_wiznet6k.c`. `toe-sockets.patch` sidesteps it by reading
+  WIZnet's `network_wiznet6k.c`. The `wiznet-toe-sockets` fix sidesteps it by reading
   each socket's state from the chip at most once a millisecond
   ([wiznet-toe-sockets.md](wiznet-toe-sockets.md)). lwIP builds don't take
   the atomic section in poll, so lwIP alone doesn't show this.
 - **On RP2350 it stacks with [rp2350-poll-spin.md](rp2350-poll-spin.md).**
   Removing the SEV fixes RP2040, but on RP2350 taking the software spinlock
-  under the mutex posts an event anyway. That issue's `e2-safe-spinlock.patch`
-  puts the atomic mutex on an E2-safe hardware spinlock. With both patches,
+  under the mutex posts an event anyway. That issue's fix (`rp2350-e2-safe-spinlock`)
+  puts the atomic mutex on an E2-safe hardware spinlock. With both fixes,
   RP2350 makes ~851 passes a second with core 1 busy, and core 1 isn't
   slowed.
 
@@ -50,7 +50,7 @@ At v1.29.0 (`0fd6c57`):
   this for its own mutex with the "nowait" variants (waiter spins on
   try-enter, exit has no SEV), for the same reason.
 
-## The fix (`firmware/rp2/atomic-nowait.patch`)
+## The fix (branch `rp2-atomic-nowait`)
 
 The atomic mutex gets the "nowait" treatment: in
 `recursive_mutex_enter_blocking_and_disable_interrupts()` the waiter releases
@@ -68,7 +68,7 @@ allocate, so the slowdown isn't the GC):
 | W6100-EVB-Pico2 (RP2350) | the same, hardware spinlocks | ~32,500 | 3.32 → 4.67 s |
 | W6100-EVB-Pico2 (RP2350) | + patch | ~35,700 | 3.38 → 4.60 s |
 | W6100-EVB-Pico2 (RP2350) | + patch, hardware spinlocks | ~830 | 3.34 → 3.34 s |
-| W6100-EVB-Pico2 (RP2350) | + patch + `e2-safe-spinlock.patch` | ~860 | 3.38 → 3.38 s |
+| W6100-EVB-Pico2 (RP2350) | + patch + `rp2350-e2-safe-spinlock` | ~860 | 3.38 → 3.38 s |
 
 The same patch on stock v1.29.0 in TOE mode with a listening socket
 (`tests/ad-hoc/poll-spin.py`): ~855 polls/s with core 1 busy instead of
@@ -156,7 +156,8 @@ already uses "nowait" mutex functions for `pendsv_mutex` for this reason.
 
 **Fix**
 
-Give the atomic mutex the same treatment: the waiter in
+Commit [`5d5fc8b7d`](https://github.com/the-outhouse/micropython/commit/5d5fc8b7d) on v1.29.0 (we'll open it as a
+PR). It gives the atomic mutex the same treatment: the waiter in
 `recursive_mutex_enter_blocking_and_disable_interrupts()` spins on the
 spinlock instead of WFE-ing, and the exit drops the SEV:
 

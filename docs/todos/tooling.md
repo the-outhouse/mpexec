@@ -18,8 +18,8 @@ Borrow pieces when they're needed:
 - **Stale pruning**, once modules get renamed or removed.
 - ~~**Freeze**~~: not needed here (decided 2026-11-18). The Outhouse
   Framework's freeze tool freezes mpexec along with the app that uses it, so
-  the two always ship together. Its P4 build must start from the patched
-  source (`firmware/esp32/mpexec-parallel.patch`) and keep `mpexec parallel`
+  the two always ship together. Its P4 build must start from the fork's
+  `mpexec-v1.29` and keep `mpexec parallel`
   in `MICROPY_HW_BOARD_NAME`. That name is the marker `caps.py` checks
   ([esp32-pinned-core.md](esp32-pinned-core.md#mpexec-side)); without it, the
   build reads as `timesliced`.

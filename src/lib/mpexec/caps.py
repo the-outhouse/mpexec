@@ -25,7 +25,7 @@ NONE = "none"
 # esp32 variants with a single CPU core (os.uname().machine names the chip).
 _SINGLE_CORE_ESP32 = ("ESP32S2", "ESP32C2", "ESP32C3", "ESP32C5", "ESP32C6", "ESP32H2")
 
-# Board-name marker of firmware/esp32/mpexec-parallel.patch, which pins
+# Board-name marker of the mpexec esp32 firmware (firmware/esp32/), which pins
 # _thread threads to core 0 while the loop stays on core 1.
 ESP32_PINNED_MARKER = "mpexec parallel"
 

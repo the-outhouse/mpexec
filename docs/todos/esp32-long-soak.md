@@ -10,7 +10,7 @@ suggested order), [esp32-gc-lock.md](esp32-gc-lock.md),
 
 In short:
 - The soak found two crashes in the patched build, both fixed in
-  `mpexec-parallel.patch`, each with a repro:
+  the fork's `esp32-mpexec-parallel` branch, each with a repro:
   - [the collector scanning a running core](#the-collector-scans-a-running-core),
     fixed by cooperative stop-the-world safepoints;
   - [unlocked heap growth in `gc_alloc()`](#start-up-crash-unlocked-heap-growth),
@@ -165,7 +165,7 @@ them (363 ms) hard-reset the board through the 300 ms interrupt watchdog
 before that. (`esp_ipc_isr_stall_other_cpu()` alone wouldn't do either: the
 RISC-V IPC handler doesn't save the `s` registers, where `old_table` sits.)
 
-**The fix: cooperative safepoints** (in `mpexec-parallel.patch`). Every other
+**The fix: cooperative safepoints** (in the `esp32-mpexec-parallel` branch). Every other
 Python thread parks *itself* in a FreeRTOS wait, so interrupts stay on and
 no watchdog is involved. Each thread is in one of three states:
 - RUNNING: it may touch the heap.

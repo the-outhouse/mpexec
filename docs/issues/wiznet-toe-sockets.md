@@ -1,8 +1,9 @@
 # WIZnet TOE firmware: poll never wakes, no backlog, closes go unseen
 
-**Status:** draft, not filed (2026-11-19), with a patch
-(`firmware/rp2/wiznet-toe/toe-sockets.patch`) tested on the W6100-EVB-Pico2
-and the W5500-EVB-Pico-PoE (2026-11-20). Found on WIZnet's
+**Status:** draft, not filed (2026-11-19), with a fix (the fork's
+`wiznet-toe-sockets` branch) tested on the W6100-EVB-Pico2 and the
+W5500-EVB-Pico-PoE (2026-11-20). Images for both boards, with the rp2 fixes
+too, are in the fork's `v1.29.0-wiznet-mpexec.1` release. Found on WIZnet's
 v1.29.0-WIZnet-timeout TOE build for the W6100-EVB-Pico2
 (`TOE-W6100_EVB_PICO2-v1.29.0-preview.uf2`, sha256 `4694d10d…a9c42b`,
 source `fix-wiznet-timeout` @ `7395f7408`). To file at
@@ -21,7 +22,7 @@ A plain `select.poll` server (`tests/ad-hoc/toe-poll.py`, with
 
 - **WIZnet's TOE build isn't usable for the Outhouse Framework's servers.**
 - **The patched build is.** `firmware/rp2/wiznet-toe/` builds WIZnet's
-  source with `toe-sockets.patch`. With it, 4 asyncio clients get
+  source with the fix. With it, 4 asyncio clients get
   ~101 KB/s each (~400 KB/s in all) with the loop's worst lateness at 17 ms
   on the W6100 (~79 KB/s each and 18 ms on the RP2040 W5500),
   no lost bytes and every close seen, where lwIP stalls for 10 s and drops
@@ -91,9 +92,9 @@ Smaller ones, from the source:
 
 ## The fix
 
-`firmware/rp2/wiznet-toe/toe-sockets.patch`, in the TOE half of
+The `wiznet-toe-sockets` branch, in the TOE half of
 `network_wiznet6k.c` only, with the details in
-[its README](../../firmware/rp2/wiznet-toe/README.md#what-the-patch-changes):
+[its README](../../firmware/rp2/wiznet-toe/README.md#what-the-fix-changes):
 - each poll of a socket arms a 2 ms one-shot soft timer, so poll wakes to
   re-read the chip (1);
 - each socket's poll result comes from the chip at most once a millisecond,
@@ -256,9 +257,10 @@ delayed to the next timer, and handler tasks that never end.
 
 And the peer port is read with `getSn_PORTR()` rather than `getSn_DPORTR()`.
 
-**A patch** against `7395f7408`, tested on a W6100-EVB-Pico2 and a
-W5500-EVB-Pico (the W5500 boards build the same driver), is attached
-(`toe-sockets.patch`). In the TOE half of `network_wiznet6k.c` only, it:
+**A fix**, one commit on `7395f7408`
+([`8ccbcb943`](https://github.com/the-outhouse/micropython/commit/8ccbcb943), which we can open as a PR), tested on
+a W6100-EVB-Pico2 and a W5500-EVB-Pico (the W5500 boards build the same
+driver). In the TOE half of `network_wiznet6k.c` only, it:
 - arms a 2 ms one-shot soft timer on each socket poll, so poll wakes to
   re-read the chip, and reads each socket's state from the chip at most once
   a millisecond, so poll doesn't spin with core 1 running;

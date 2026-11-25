@@ -16,7 +16,7 @@ and `tests/ad-hoc/`; the issue file links to it rather than repeating it.
   flat out and core 1 slows by up to 2.7×. Still in the v1.30.0 nightly, Arm
   and RISC-V. Cause confirmed: the pico-sdk's software spinlocks (erratum E2)
   set the event bit. Fix tested on the W6100 and the Pico 2 W: MicroPython's own mutexes on
-  one E2-safe hardware spinlock (`firmware/rp2/e2-safe-spinlock.patch`), the
+  one E2-safe hardware spinlock (the fork's `rp2350-e2-safe-spinlock`), the
   rest left on software spinlocks. mpexec works around its share (the timer
   pump). **Status:** draft, not filed.
 - [gc-split-heap-auto-lock.md](gc-split-heap-auto-lock.md) — MicroPython,
@@ -24,7 +24,7 @@ and `tests/ad-hoc/`; the issue file links to it rather than repeating it.
   and then released a GC lock it didn't hold, so both cores could take the
   same block (the patched P4's start-up Guru Meditation). **Status:** fixed
   upstream in micropython#19918 (merged 2026-11-18), not by us; drop the
-  patch's own fix when rebasing.
+  `esp32-mpexec-parallel` branch's own fix when rebasing.
 
 - [rp2-lwip-send-stall.md](rp2-lwip-send-stall.md) — MicroPython,
   `extmod/modlwip.c` (rp2): with 3+ busy TCP connections a socket write
@@ -42,10 +42,10 @@ and `tests/ad-hoc/`; the issue file links to it rather than repeating it.
   seen, `close()` sends no FIN, and a non-blocking listener turns blocking
   after one accept; with core 1 running, poll spins instead. That's why an
   asyncio server on it serves one client at a time, though that one gets
-  ~380 KB/s. `firmware/rp2/wiznet-toe/toe-sockets.patch` fixes all of it
+  ~380 KB/s. The fork's `wiznet-toe-sockets` branch fixes all of it
   (tested on the W6100: 4 clients at ~101 KB/s each, no lost bytes; and on
   the RP2040 W5500, which builds the same driver: ~79 KB/s each).
-  **Status:** draft, not filed, with a tested patch.
+  **Status:** draft, not filed, with a tested fix.
 
 - [rp2-atomic-section-sev.md](rp2-atomic-section-sev.md) — MicroPython,
   `ports/rp2/mutex_extra.c`: with core 1 running, leaving the atomic
@@ -53,7 +53,7 @@ and `tests/ad-hoc/`; the issue file links to it rather than repeating it.
   (stock WIZNET5K in TOE mode, or just `machine.disable_irq()` in a
   pollable) makes poll spin, ~24,000–35,000 passes a second, and core 1
   runs up to 1.6× slower. RP2040 and RP2350. A no-network repro on stock
-  v1.29.0, and a fix tested on both chips (`firmware/rp2/atomic-nowait.patch`;
+  v1.29.0, and a fix tested on both chips (the fork's `rp2-atomic-nowait`;
   RP2350 also needs the poll-spin fix; the two are tested together).
   **Status:** draft, not filed.
 

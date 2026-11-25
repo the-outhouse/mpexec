@@ -54,8 +54,8 @@ is the dev/test host. Pure Python, no build step.
   `mpexec-wiznet-v1.29` (WIZnet's + the TOE fix + the rp2 fixes,
   cherry-picked). Both build scripts source `firmware/fork-checkout.sh` and
   build `REF` (a fork branch, commit, or upstream/WIZnet tag; `FORK=` points
-  at a local clone to build an unpushed branch). The `.patch` files beside
-  them are the same changes as files.
+  at a local clone to build an unpushed branch). Built images are attached
+  to the fork's releases (`v1.29.0-mpexec.1`, `v1.29.0-wiznet-mpexec.1`).
 - `firmware/esp32/` — podman build script for the experimental
   no-GIL "mpexec parallel" firmware (`_thread` on core 0), one `MPEXEC` variant
   per dual-core board (ESP32-P4, classic ESP32). `stock/` holds the stock
