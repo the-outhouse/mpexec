@@ -21,16 +21,23 @@ class ThreadBackend:
     once a socket is open (``Capabilities.flag_spins``). A result then
     arrives up to ``pump_ms`` late.
 
+    ``stack_size``, when not ``None``, is the worker's stack in bytes, set
+    through ``_thread.stack_size()`` just for this thread. MicroPython's
+    default on rp2 and esp32 is ~4 KB, which allows only 7-9 levels of Python
+    recursion on rp2. On rp2 the stack comes out of the GC heap while the
+    worker runs.
+
     rp2 allows a single extra thread: only one ThreadBackend can be running
     per board, and nothing else may have claimed core 1.
     """
 
     name = "thread"
 
-    def __init__(self, pump_ms=None):
+    def __init__(self, pump_ms=None, stack_size=None):
         if _thread is None:
             raise RuntimeError("_thread is not available on this firmware")
         self.pump_ms = pump_ms
+        self.stack_size = stack_size
         self._queue = WorkQueue()
         self._done = []
         self._done_lock = _thread.allocate_lock()
@@ -48,7 +55,14 @@ class ThreadBackend:
         else:
             self._wake = asyncio.Event()
             self._pump = asyncio.create_task(self._pump_timer())
-        _thread.start_new_thread(self._worker, ())
+        if self.stack_size is None:
+            _thread.start_new_thread(self._worker, ())
+            return
+        previous = _thread.stack_size(self.stack_size)
+        try:
+            _thread.start_new_thread(self._worker, ())
+        finally:
+            _thread.stack_size(previous)    # don't change other threads' stacks
 
     def submit(self, job):
         self._queue.put(job)
