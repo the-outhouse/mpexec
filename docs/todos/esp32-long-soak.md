@@ -118,7 +118,7 @@ python tests/ad-hoc/long-soak-host.py --local --minutes 2   # harness self-test 
 
   Each event saves the surrounding log lines. `--decode` runs
   `riscv32-esp-elf-addr2line` (in the IDF container) on every code address in
-  the events. Save `micropython.elf` and the patch's git hash next to the log
+  the events. Save `micropython.elf` and the fork commit's hash next to the log
   before the run, because the build directory gets overwritten. A CRASH's
   context in `events.log` is only the last 60 lines and misses the top of the
   register dump, so take MEPC/RA from `serial.log`.
@@ -231,7 +231,7 @@ session's first moments, which is why only starts crashed.
 `gc.mem_free()` includes the room the heap can still grow into, so it
 doesn't show the growth.
 
-**The fix** (in the patch): call `gc_try_add_heap()` with the GC lock still
+**The fix** (in the fork's `esp32-mpexec-parallel` branch): call `gc_try_add_heap()` with the GC lock still
 held, and keep holding it through the `continue`. It is released only on the
 two paths that leave the loop. Upstream fixed it the same way, independently,
 in micropython#19918 (merged 2026-11-18, `578d35d4`): see
@@ -355,8 +355,7 @@ reproduces in minutes.
 
 ## Not in scope
 
-- WiFi through a C6. This board has none. The P4 + C6 target board gets its own
-  run when it arrives.
+- WiFi through a C6. This board has none, and a P4 + C6 run isn't planned.
 - Sockets or hardware from a job. Jobs keep the bytes-in, bytes-out rule
   (`docs/todos/rp2-core1-hazards.md`). A negative test of what goes wrong if
   a job breaks that rule is a separate idea.

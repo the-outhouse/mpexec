@@ -7,8 +7,7 @@
 
 Probably yes, on the dual-core chips (ESP32 such as the d1mini, S3, P4), with
 custom firmware. It takes **two** firmware changes. Single-core chips (S2, C2, C3, C5, C6, H2) have nothing
-to gain. The **ESP32-P4 with an ESP32-C6 radio coprocessor** is the target
-(see below). The d1mini is a curiosity.
+to gain. The **ESP32-P4** is the target (see below). The d1mini is a curiosity.
 
 ## What stock firmware does
 
@@ -61,7 +60,7 @@ one Python worker on core 0, really in parallel.
 - **Heap.** d1mini has about 146 KB of Python heap with WiFi up, and the
   worker's stack comes out of that.
 
-## ESP32-P4 + C6: the target board
+## ESP32-P4: the target chip
 
 Some P4 boards have no radio of their own. An ESP32-C6 next to the P4 does
 WiFi and BLE, connected over SDIO through Espressif's `esp_hosted`.
@@ -69,7 +68,8 @@ MicroPython ships `ESP32_GENERIC_P4` firmware with "C6 WiFi/BLE" variants for
 these (stable from v1.29). P4 silicon before revision 3.0 (part numbers
 without an `X` suffix) needs the `PRE_REV3` variants instead (`PRE_REV3`,
 `PRE_REV3_C6_WIFI`, `PRE_REV3_C5_WIFI`). The boot log's `chip revision:` line
-says which one a board has. Why it's the better target:
+says which one a board has. Why it's the better target (the core-0 point needs a C6
+board, which hasn't been run; the Olimex P4 has Ethernet and no radio):
 
 - **Core 0 is much quieter.** The WiFi/BLE driver tasks that would preempt a
   core-0 worker on a d1mini run on the C6 instead. lwIP and the `esp_hosted`

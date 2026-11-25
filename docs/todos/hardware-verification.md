@@ -1,6 +1,6 @@
 # Verify the capability table on real boards
 
-**Status:** in progress: Pico 2 W done 2026-11-14, Pico (RP2040) and ESP32-P4 (stock, no C6) done 2026-11-15, ESP32-C5 (stock) and a classic ESP32 (D1 mini, stock and patched) 2026-11-18. The summary tables and the common soak are in [../boards/README.md](../boards/README.md)
+**Status:** DONE 2026-11-25: Pico 2 W done 2026-11-14, Pico (RP2040) and ESP32-P4 (stock, no C6) done 2026-11-15, ESP32-C5 (stock) and a classic ESP32 (D1 mini, stock and patched) 2026-11-18. A P4 with a C6 coprocessor isn't run: the Olimex P4 covers the chip, and its issues are captured. The summary tables and the common soak are in [../boards/README.md](../boards/README.md)
 **Area:** `src/lib/mpexec/caps.py`, `tests/ad-hoc/probe-caps.py`, `src/main.py`
 
 `caps.py` encodes what the port sources say. None of it has been run on

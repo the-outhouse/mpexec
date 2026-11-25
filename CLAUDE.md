@@ -96,7 +96,7 @@ is the dev/test host. Pure Python, no build step.
   `firmware/esp32/`. Stock esp32 keeps threads on the loop's core, so a
   GIL-off build without the marker reads as `timesliced`.
   Verified on a Pico 2 W (1.28), a Pico RP2040 (1.27) and an Olimex
-  ESP32-P4-DevKit (1.29 `PRE_REV3`, no C6). The ESP32-P4 + C6 is the ESP32 target
+  ESP32-P4-DevKit (1.29 `PRE_REV3`, no C6), the ESP32 target
   (`docs/todos/hardware-verification.md`, `docs/todos/esp32-pinned-core.md`).
 - `workqueue.py` — `WorkQueue`: single-consumer FIFO. The worker *blocks* on a
   lock when the queue is empty (no polling). `_waiting` makes `put()` release

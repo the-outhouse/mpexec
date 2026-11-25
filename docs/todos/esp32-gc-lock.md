@@ -11,9 +11,9 @@ continues in [esp32-pinned-core.md](esp32-pinned-core.md).
 
 With the GIL off, every heap operation in `py/gc.c` (`gc_alloc`, `gc_free`,
 `gc_realloc`, collection: 13 `GC_ENTER()` sites) takes the GC lock. On a GIL
-build those macros compile to nothing. The patch implements the lock as a
+build those macros compile to nothing. The first build implemented the lock as a
 FreeRTOS recursive mutex (`xSemaphoreTakeRecursive` / `GiveRecursive`), and
-on the Olimex P4 that is expensive:
+on the Olimex P4 that was expensive:
 
 | measurement | stock (GIL) | patched |
 |---|---|---|
@@ -114,7 +114,7 @@ don't matter for speed.
    than on stock.
 2. **Check that the lock is the whole cost.** DONE 2026-11-15: it is.
    A throwaway `PRE_REV3_MPEXEC_NOLOCK` variant (made in the build
-   checkout only, not in the patch) compiled the three recursive-mutex
+   checkout only, not on the branch) compiled the three recursive-mutex
    functions to no-ops. `tests/ad-hoc/alloc-cost.py`, single-threaded,
    median of 3 runs (spread ≤ 3 ms):
 
@@ -135,7 +135,7 @@ don't matter for speed.
    `alloc` (701 ms) is lower than `parallel-check.py`'s (770 ms). Compare
    builds with the same script.
 
-3. **Implement the spin lock** in the patch (replacing the
+3. **Implement the spin lock** in the fork's `esp32-mpexec-parallel` branch (replacing the
    `xSemaphoreCreateRecursiveMutexStatic` version), rebuild with
    `firmware/esp32/build.sh` and flash. DONE 2026-11-15. It is the code above, using `esp_cpu_compare_and_set()`. Checked in the
    IDF v5.5.2 source: on RISC-V that is a bare `lr.w`/`sc.w` loop with no

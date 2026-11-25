@@ -15,7 +15,7 @@ for the decision.
 
 | Chip | Cores | Worth it? |
 |---|---|---|
-| ESP32-P4 | 2× RISC-V | **Yes, the target.** With a C6 coprocessor for the radio, core 0 is otherwise free. Built and soaked (`PRE_REV3` silicon). |
+| ESP32-P4 | 2× RISC-V | **Yes, the target.** Built and soaked (`PRE_REV3` silicon, Ethernet). With a C6 coprocessor for the radio, core 0 would be quieter still (untested). |
 | ESP32 (classic: D1 mini, DevKitC, …) | 2× Xtensa | Yes, though core 0 also runs WiFi and BLE, so the worker gets less of it. Built and checked. |
 | ESP32-S3 | 2× Xtensa | Should work, with the same Xtensa code as the classic ESP32. Not built yet. |
 | S2, C2, C3, C5, C6, H2 | 1 | No. There's no second core. Stock is already the right build, and mpexec reads it as `timesliced`. |

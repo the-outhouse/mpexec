@@ -4,23 +4,23 @@
 [Decision](#decision-2026-11-18)). The patched P4 firmware has run on an Olimex
 ESP32-P4-DevKit (no C6) since 2026-11-15, with Python parallel on both cores
 and a cheap GC lock (allocating jobs scale 1.91×). It passed the long soak.
-The `caps.py` marker is done (2026-11-18). Still to do: a soak on the P4 + C6
-target board
+The `caps.py` marker is done (2026-11-18). DONE 2026-11-25: a P4 with a C6
+coprocessor isn't needed; the Olimex P4 covers the chip
 (captured 2026-11-14; port facts checked against MicroPython master the same
-day). Target board: ESP32-P4 + C6 (decided 2026-11-15); d1mini is a curiosity.
+day). Target chip: ESP32-P4; d1mini is a curiosity.
 **Firmware:** [../../firmware/esp32/](../../firmware/esp32/README.md)
 **Background:** [../notes/esp32.md](../notes/esp32.md)
 **Relates to:** the Outhouse Framework's `docs/todos/freeze-tool.md` (it already builds
 custom esp32 firmware for d1mini, but not yet for P4), [hardware-verification.md](hardware-verification.md)
 
-## Why the P4 + C6 first
+## Why the P4
 
 On a P4 whose radio is an external ESP32-C6, the WiFi/BLE driver tasks don't
 run on the P4, so a core-0 worker shares its core only with lwIP and the
 `esp_hosted` transport. The P4 is also the fastest of these chips, at 400 MHz.
 The d1mini's core 0 carries the full radio stack, which makes it the worst
 case. It's worth running afterwards for comparison, not as the target.
-Background: [../notes/esp32.md](../notes/esp32.md#esp32-p4--c6-the-target-board).
+Background: [../notes/esp32.md](../notes/esp32.md#esp32-p4-the-target-chip).
 
 ## What the stock port does (verified in source)
 
@@ -74,13 +74,13 @@ loop on core 1, truly parallel.
 
 `caps.py` sees `sys.implementation._thread == "unsafe"` and `cores == 2`. It
 would say the same for a GIL-off build that *didn't* repin the thread, so
-since 2026-11-18 it also needs the patch's marker: `mpexec parallel` in the
+since 2026-11-18 it also needs the firmware's marker: `mpexec parallel` in the
 board name (`os.uname().machine`), giving `Capabilities.pinned`. Without the
 marker, a GIL-off esp32 build reports **timesliced**, because its threads
 share the loop's core. Checked on the Olimex P4: the parallel build reports
 `pinned=True, threading='parallel'`, and the stock machine string has no
 marker (unit test). The Pico 2 still reports `parallel`. A board-name marker
-is enough while the patch is the only build that repins. A `_thread`
+is enough while this firmware is the only build that repins. A `_thread`
 attribute would survive a renamed board, if that ever matters. mpexec isn't frozen
 here. The Outhouse Framework's freeze tool freezes it with the app, and its P4
 board config must keep the marker in the board name
@@ -88,28 +88,28 @@ board config must keep the marker in the board name
 
 ## Suggested order
 
-0. On a P4 + C6 board with **stock** `ESP32_GENERIC_P4` C6 WiFi firmware, run
+0. On a P4 board with **stock** `ESP32_GENERIC_P4` firmware, run
    `probe-caps.py` (expect timesliced, 2 cores: check the machine string),
    `main.py`, `gc-stall.py` and `gc-tuning.py`. That gives the baseline and the
    PSRAM GC cost.
-1. Patch both changes and disable the IDLE0 WDT check, then build for the P4
+1. Make both changes and disable the IDLE0 WDT check, then build for the P4
    (the Outhouse Framework's freeze tool needs a P4 board config first).
 2. Run `tests/ad-hoc/probe-caps.py` and `src/main.py`. Expect thread-backend lag
    near zero *and* job time unaffected by loop load.
-3. Soak test: allocation-heavy jobs on both cores with WiFi traffic through
-   the C6, for hours.
+3. Soak test: allocation-heavy jobs on both cores with network traffic, for
+   hours.
    This is the real go/no-go.
 4. Only then add the firmware marker to `caps.py`. (DONE 2026-11-18.)
 5. ~~Optionally, repeat on the d1mini to see what sharing core 0 with the radio
-   costs.~~ DONE 2026-11-18. The patch builds for the classic ESP32 (it needed an
+   costs.~~ DONE 2026-11-18. The branch builds for the classic ESP32 (it needed an
    Xtensa register-window spill for the GC). `gc-race churn` is clean, and the
    1 h common soak gives 11× stock's jobs with 0 errors. Echo is 22 % lower.
    [../boards/README.md](../boards/README.md).
 
 ## Results on the Olimex ESP32-P4-DevKit (2026-11-15)
 
-Patched v1.29.0 `ESP32_GENERIC_P4` variant `PRE_REV3_MPEXEC`, built with
-`firmware/esp32/build.sh`. The patch needed a third change beyond the two
+v1.29.0 `ESP32_GENERIC_P4` variant `PRE_REV3_MPEXEC` from the fork's `esp32-mpexec-parallel` branch,
+built with `firmware/esp32/build.sh`. It needed a third change beyond the two
 above: the esp32 port had no recursive mutex, and the core GC needs one once
 the GIL is off. The first build used a FreeRTOS recursive mutex, which made
 every allocation ~8 µs slower. The current build uses a spinning CAS lock like
@@ -201,8 +201,6 @@ Still to do:
   [esp32-long-soak.md](esp32-long-soak.md).
 - ~~The `caps.py` marker.~~ DONE 2026-11-18: the `mpexec parallel` board
   name, see [mpexec side](#mpexec-side).
-- **Next:** a soak on the P4 + C6 target board, with WiFi traffic through
-  `esp_hosted`.
 
 ## Decision (2026-11-18)
 
@@ -219,7 +217,7 @@ echo clients flat out ([esp32-long-soak.md](esp32-long-soak.md#runs)):
 - About 22 h clean on the fixed build: run 2 (1 h), run 3 (10 h), the 1 h
   rerun and the 10 h overnight with the 2,000-name pool. In all, 0 errors, no
   crash or hang, heap flat. Both crashes from the shakedown have repros and
-  fixes in the patch.
+  fixes in the fork's `esp32-mpexec-parallel` branch.
 - 20 resets with jobs and traffic running (15 soft, 5 hard), all clean.
 - Against stock under the same load: about 17× the job rate (6.6/s vs 0.4/s
   per kind), echo 390–404 vs 352 KB/s, and about 100 vs 2,058 heartbeat
@@ -228,14 +226,16 @@ echo clients flat out ([esp32-long-soak.md](esp32-long-soak.md#runs)):
   safepoint.
 
 Limits that go with it:
-- **You have to build your own firmware.** The patch is against v1.29.0 only
-  (`firmware/esp32/build.sh`), and each MicroPython release needs a rebase.
-  The `gc_alloc()` fix in it is also fixed upstream (micropython#19918,
-  merged 2026-11-18), so drop that hunk when rebasing onto v1.30.0
+- **You have to build your own firmware, or flash the fork's release.** The
+  `esp32-mpexec-parallel` branch is on v1.29.0 only (`firmware/esp32/build.sh`
+  builds it; images are on the fork's `v1.29.0-mpexec.1` release), and each
+  MicroPython release needs a rebase. Its `gc_alloc()` fix is also fixed
+  upstream (micropython#19918, merged 2026-11-18), so drop that commit when
+  rebasing onto v1.30.0
   ([../issues/gc-split-heap-auto-lock.md](../issues/gc-split-heap-auto-lock.md)).
-- **Only the P4 without a C6 is tested.** The target P4 + C6 board needs its own
-  soak, with WiFi traffic through `esp_hosted`, before it's recommended there.
-  Other dual-core chips (ESP32, S3) are untested.
+- **Only the P4 without a C6 is soaked.** WiFi through a C6 (`esp_hosted`)
+  is untested. The classic ESP32 has had the 1 h common soak; the S3 is
+  untested.
 - **Jobs stay bytes in, bytes out**, as on rp2 (`rp2-core1-hazards.md`).
   `digest` jobs used the SHA hardware from core 0 for hours without trouble,
   but that is one peripheral, not a rule.
