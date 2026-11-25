@@ -54,7 +54,10 @@ class Job:
                 except StopIteration as stop:
                     value = _stop_value(stop)
             self._result = value
-        except Exception as e:
+        except BaseException as e:
+            # BaseException, not Exception: a SystemExit (or GeneratorExit)
+            # escaping here would end the worker thread, leaving this job's
+            # awaiter, every job queued behind it and stop() waiting for ever.
             self._exc = e
 
     async def run_cooperative(self, slice_ms):
