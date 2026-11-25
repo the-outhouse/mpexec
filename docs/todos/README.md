@@ -13,11 +13,11 @@ become the record), or fold the useful background into `docs/notes/`.
   Pico (RP2040), W6100-EVB-Pico2, W5500-EVB-Pico-PoE, ESP32-P4 (no C6),
   ESP32-C5 and a classic ESP32 (D1 mini).
 - [rp2-core1-hazards.md](rp2-core1-hazards.md) — what is and isn't safe to do
-  from a job on core 1. Measured 2026-11-25 on the Pico 2 W and RP2040: a 4 KB
-  worker stack (7–9 levels of recursion), `SystemExit` killing the worker,
+  from a job on core 1. Measured 2026-11-25 on the Pico 2 W and RP2040:
   globals racing dict resizes, flash writes pausing the other core, dead IRQs
-  registered from core 1, unlocked peripherals. **Next:** decide the stack
-  size and `BaseException` changes, then the README rules.
+  registered from core 1, unlocked peripherals. Fixed in mpexec: the worker's
+  4 KB stack (now 16 KB) and `SystemExit` killing the worker. DONE 2026-11-25:
+  the rules are in the README.
 - [outhouse-integration.md](outhouse-integration.md) — how the Outhouse
   Framework would consume mpexec: crypto verify/ECDH as the first offloaded
   job, then heavy `LoopRunner` ticks.

@@ -1,18 +1,17 @@
 # What a job may safely do on rp2's core 1
 
-**Status:** measured 2026-11-25 on a Pico 2 W and a W5500-EVB-Pico (RP2040).
-**Next:** decide the two mpexec changes in [What mpexec should do](#what-mpexec-should-do)
-(the worker's stack size and `BaseException` in a job), then fold the job
-rules into the README.
+**Status:** DONE 2026-11-25. Measured on a Pico 2 W and a W5500-EVB-Pico
+(RP2040). mpexec now gives the worker a 16 KB stack and catches
+`BaseException` in a job, and the job rules are in the README's "On another
+core" section.
 **Area:** `src/lib/mpexec/backends.py` (`ThreadBackend`), `src/lib/mpexec/job.py`, README
 **Evidence:** [`tests/ad-hoc/rp2-core1-hazards.py`](../../tests/ad-hoc/rp2-core1-hazards.py) +
 [`rp2-core1-hazards-host.py`](../../tests/ad-hoc/rp2-core1-hazards-host.py),
 GC numbers in [hardware-verification.md](hardware-verification.md#gc-stall-between-cores-pico-2-w-2026-11-14)
 
 rp2 runs the worker with no GIL, which is the point, but also the risk. The
-README's job rules (by value in, fresh result out; hardware, sockets and
-files on core 0) are the user-facing checklist. This is the evidence behind
-them, and the hazards they don't yet mention.
+README's job rules ("On another core") are the user-facing checklist. This is
+the evidence behind them.
 
 Boards: Pico 2 W on the fork's `mpexec-v1.29` (`fb3c5ba0ca`), W5500-EVB-Pico
 on a 1.29 WIZnet build (`85932cfca5`). Both gave the same results.
@@ -21,9 +20,10 @@ on a 1.29 WIZnet build (`85932cfca5`). Both gave the same results.
 
 | Hazard | Pico 2 W | RP2040 | Rule |
 |---|---|---|---|
-| C stack of a job (default 4 KB) | 9 levels of recursion (core 0: 36) | 7 (core 0: 19) | Deep recursion, nested parsers and deep call chains raise `RuntimeError` on the worker |
-| Same, with `_thread.stack_size(16 * 1024)` | 50 | 44 | Costs 16 KB of heap while the worker runs |
-| `SystemExit` (or any non-`Exception`) in a job | worker dies; awaiter and `stop()` wait for ever | same | Don't call `sys.exit()` in a job |
+| Recursion in a job, mpexec's 16 KB stack | 50 levels (core 0: 36) | 44 (core 0: 19) | Costs 16 KB of heap while the worker runs. `Executor(stack_size=)` for more |
+| Same, the firmware's ~4 KB (`stack_size=None`) | 9 | 7 | Too little for crypto or a recursive parser |
+| Same, 32 KB | 105 | 93 | |
+| `SystemExit` in a job | re-raised in the awaiter; next job runs; `stop()` returns | same | It then ends the program, as on the loop |
 | `ValueError`, `MemoryError` in a job | re-raised in the awaiter; next job runs | same | fine |
 | Global looked up while the loop adds globals to the same dict | 1,682 `NameError`s in 400k lookups | 1,834 | A job's module must not gain globals while it runs |
 | Flash write on core 0, job running | job paused up to 36 ms per write | 32 ms | Writing a file pauses the other core |
@@ -36,18 +36,26 @@ on a 1.29 WIZnet build (`85932cfca5`). Both gave the same results.
 
 ## The hazards
 
-- **The worker's stack is 4 KB.** rp2's `mp_thread_create` gives a thread
-  4 KB unless `_thread.stack_size()` says otherwise, and mpexec doesn't set
-  it. That is 7–9 levels of plain Python recursion, a quarter of core 0's.
-  It's a clean `RuntimeError: maximum recursion depth exceeded`, not a crash,
-  but crypto, JSON or a recursive parser that runs fine on the loop can fail
-  on the worker. The stack comes from the GC heap (`m_new`), and 16 KB gives
-  44–50 levels.
-- **A job that raises `SystemExit` kills the worker.** `Job.run()` catches
-  `Exception` only. `SystemExit` (and `KeyboardInterrupt`, `GeneratorExit`)
-  end the worker thread instead. The job never finishes, so its awaiter, every
-  job behind it and `stop()` wait for ever, and core 1 is free again with
-  nobody to tell.
+- **The worker's stack is limited.** rp2's `mp_thread_create` gives a
+  thread 4 KB unless `_thread.stack_size()` says otherwise: 7–9 levels of
+  plain Python recursion, a quarter of core 0's. Running out is a clean
+  `RuntimeError: maximum recursion depth exceeded`, not a crash. mpexec now
+  starts the worker with 16 KB (`Executor(stack_size="auto")`,
+  `WORKER_STACK_SIZE`), which gives 44–50 levels, more than the loop gets on
+  core 0. On rp2 the stack comes from the GC heap (`m_new`) and is freed when
+  the worker stops. esp32's default is also ~4 KB (`MP_THREAD_MIN_STACK_SIZE`
+  plus the margin), from the IDF heap. Its main task gets 16 KB, so mpexec
+  uses the same 16 KB there. CPython keeps its own default, because it
+  refuses stacks under 32 KB.
+- **A job that raised `SystemExit` used to kill the worker.** `Job.run()`
+  caught `Exception` only, so `SystemExit` ended the worker thread, and the
+  job's awaiter, every job behind it and `stop()` waited for ever. It now
+  catches `BaseException`. The awaiter gets the `SystemExit`, and it then
+  ends the program, as `sys.exit()` on the loop would. Awaited through
+  `asyncio.wait_for()`, it escapes the event loop (the task re-raises it),
+  so a caller that wants to survive it waits on the job and reads
+  `job.result()` itself. `run_cooperative` still catches `Exception` only, so
+  Ctrl-C stops the loop.
 - **Shared heap and GC.** A collection on either core blocks only the other
   core's *allocations*. The loop allocates, though, so each collection an
   allocating job triggers stalls the loop for that collection's full length:
@@ -94,16 +102,11 @@ on a 1.29 WIZnet build (`85932cfca5`). Both gave the same results.
 
 ## What mpexec should do
 
-- **Give the worker a bigger stack.** `ThreadBackend.start()` could call
-  `_thread.stack_size()` (say 16 KB, configurable through `Executor`) before
-  `start_new_thread`, then put it back. The 16 KB comes out of the heap only
-  while the worker runs.
-- **Catch `BaseException` in `Job.run()`**, so a stray `sys.exit()` reaches
-  the awaiter instead of killing the worker. The loop side's
-  `run_cooperative` should stay as it is, so Ctrl-C still stops the loop.
-- **Document the rest** in the README's job rules: no `sys.exit()`, IRQs and
-  peripherals on core 0, no file writes in a job, jobs in a fully imported
-  module.
+- ~~**Give the worker a bigger stack.**~~ DONE 2026-11-25: `ThreadBackend`
+  sets `_thread.stack_size()` around `start_new_thread` and puts it back
+  (`stack_size`, through `Executor`, default 16 KB on MicroPython).
+- ~~**Catch `BaseException` in `Job.run()`.**~~ DONE 2026-11-25.
+- ~~**Document the rest** in the README's job rules.~~ DONE 2026-11-25.
 - ~~A debug mode warning about jobs that allocate.~~ That's the per-job stats
   in [scheduling-policy.md](scheduling-policy.md).
 - ~~`gc.collect()` on core 0 before each hand-off.~~ Measured: it makes
@@ -112,5 +115,6 @@ on a 1.29 WIZnet build (`85932cfca5`). Both gave the same results.
 ## ESP32
 
 The no-GIL `mpexec parallel` build shares the shared-globals hazard (seen
-first there) and the GC stall. Its worker stack, flash, IRQ and peripheral
-behaviour are different code and haven't been measured.
+first there) and the GC stall. The 16 KB worker stack applies there too, not
+yet run on an ESP32. Its flash, IRQ and peripheral behaviour are different
+code and haven't been measured.

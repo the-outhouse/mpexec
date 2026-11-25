@@ -1,9 +1,12 @@
+import _thread
 import asyncio
+import sys
 import time
 import unittest
+from unittest import mock
 
-from mpexec import INLINE, THREAD, Capabilities, Executor
-from mpexec.executor import RP2350_PUMP_MS
+from mpexec import INLINE, THREAD, Capabilities, Executor, backends, executor
+from mpexec.executor import RP2350_PUMP_MS, WORKER_STACK_SIZE
 
 
 def add(a, b=0):
@@ -32,6 +35,34 @@ def spin(seconds):
 
 async def not_a_job():
     return 1
+
+
+def exits():
+    sys.exit(3)
+
+
+class FakeThread:
+    """Stands in for ``_thread`` in ``mpexec.backends``: records the stack
+    size each thread starts with, without changing the real one."""
+
+    def __init__(self):
+        self.size = 0
+        self.calls = []
+        self.started_with = []
+
+    def allocate_lock(self):
+        return _thread.allocate_lock()
+
+    def stack_size(self, size=None):
+        previous = self.size
+        if size is not None:
+            self.calls.append(size)
+            self.size = size
+        return previous
+
+    def start_new_thread(self, fn, args):
+        self.started_with.append(self.size)
+        return _thread.start_new_thread(fn, args)
 
 
 class _BackendContract:
@@ -103,6 +134,50 @@ class ThreadBackendTest(_BackendContract, unittest.IsolatedAsyncioTestCase):
         # The same spin run on the loop would allow no ticks at all inside it.
         during = [t for t in ticks if started < t < ended]
         self.assertGreaterEqual(len(during), 3)
+
+    async def test_system_exit_reaches_awaiter_and_worker_survives(self):
+        ex = Executor(backend=THREAD, **self.EXTRA)
+        ex.start()
+        try:
+            job = ex.submit(exits)
+            # Wait on the job's event, not wait_for(job.wait()): a SystemExit
+            # escaping an asyncio task would stop the whole event loop.
+            await asyncio.wait_for(job._event.wait(), 2)
+            with self.assertRaises(SystemExit) as raised:
+                job.result()
+            self.assertEqual(3, raised.exception.code)
+            self.assertEqual(1, await asyncio.wait_for(ex.run(add, 1), 2))
+        finally:
+            await asyncio.wait_for(ex.stop(), 2)
+
+    async def test_stack_size_set_for_the_worker_only(self):
+        fake = FakeThread()
+        ex = Executor(backend=THREAD, stack_size=64 * 1024, **self.EXTRA)
+        with mock.patch.object(backends, "_thread", fake):
+            ex.start()
+        try:
+            self.assertEqual([64 * 1024], fake.started_with)
+            self.assertEqual(0, fake.size)          # put back for other threads
+            self.assertEqual(2, await ex.run(add, 2))
+        finally:
+            await ex.stop()
+
+    async def test_stack_size_none_keeps_platform_default(self):
+        fake = FakeThread()
+        ex = Executor(backend=THREAD, stack_size=None, **self.EXTRA)
+        with mock.patch.object(backends, "_thread", fake):
+            ex.start()
+        try:
+            self.assertEqual([], fake.calls)
+            self.assertEqual(2, await ex.run(add, 2))
+        finally:
+            await ex.stop()
+
+    async def test_real_stack_size_restored_after_start(self):
+        before = _thread.stack_size()
+        async with Executor(backend=THREAD, stack_size=512 * 1024, **self.EXTRA) as ex:
+            self.assertEqual(before, _thread.stack_size())
+            self.assertEqual(3, await ex.run(add, 3))
 
     async def test_can_restart_after_stop(self):
         async with Executor(backend=THREAD, **self.EXTRA) as ex:
@@ -200,6 +275,21 @@ class ChooseBackendTest(unittest.TestCase):
         self.assertIsNone(Executor(caps=caps, pump_ms=None)._backend.pump_ms)
         caps = Capabilities("esp32", threads=True, gil=True, cores=2)
         self.assertEqual(7, Executor(caps=caps, pump_ms=7)._backend.pump_ms)
+
+    def test_auto_stack_size_is_platform_default_on_cpython(self):
+        caps = Capabilities("rp2", threads=True, gil=False, cores=2)
+        self.assertIsNone(Executor(caps=caps)._backend.stack_size)
+
+    def test_auto_stack_size_on_micropython(self):
+        caps = Capabilities("rp2", threads=True, gil=False, cores=2)
+        with mock.patch.object(executor, "MICROPYTHON", True):
+            self.assertEqual(WORKER_STACK_SIZE, Executor(caps=caps)._backend.stack_size)
+
+    def test_stack_size_overrides_auto(self):
+        caps = Capabilities("rp2", threads=True, gil=False, cores=2)
+        with mock.patch.object(executor, "MICROPYTHON", True):
+            self.assertEqual(8192, Executor(caps=caps, stack_size=8192)._backend.stack_size)
+            self.assertIsNone(Executor(caps=caps, stack_size=None)._backend.stack_size)
 
     def test_unknown_backend_raises(self):
         with self.assertRaises(ValueError):

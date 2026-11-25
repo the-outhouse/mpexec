@@ -107,7 +107,8 @@ is the dev/test host. Pure Python, no build step.
 - `job.py` — `Job`: plain or generator function. `run()` (thread side) drains
   a generator to its `return` value; `run_cooperative(slice_ms)` (loop side)
   `await asyncio.sleep(0)`s at the job's yields once `slice_ms` has passed.
-  Coroutine jobs are rejected on CPython. On MicroPython they're
+  `run()` catches `BaseException`, so a `SystemExit` reaches the awaiter instead
+  of ending the worker. Coroutine jobs are rejected on CPython. On MicroPython they're
   indistinguishable from generators, so don't pass them. Results are read via
   `await job.wait()`. `Job` deliberately has no `__await__`, because that can't
   be written portably across the two runtimes.
@@ -121,14 +122,19 @@ is the dev/test host. Pure Python, no build step.
   queued jobs still run, and the thread exits (freeing core 1).
   `InlineBackend` runs jobs one at a time in a loop task.
 - `executor.py` — `Executor(backend="auto"|"thread"|"inline", caps=None,
-  allow_timesliced=True, slice_ms=10, pump_ms="auto")`. `start()` must be
-  called inside the running loop (or use `async with`). `submit()` returns a
-  `Job`; `await run()` returns the result. `caps=` injects a fake board for
-  tests. `pump_ms="auto"` uses the timer pump (`RP2350_PUMP_MS`, 5 ms) when
-  `caps.flag_spins` (rp2 with RP2350 in `os.uname().machine`, kept in
-  `caps.machine`): there, with a socket open, the loop's poll spins through a
-  `ThreadSafeFlag`'s Python ioctl ~50k times a second and slows core 1 up to
-  2.7× (`docs/todos/hardware-verification.md`).
+  allow_timesliced=True, slice_ms=10, pump_ms="auto", stack_size="auto")`.
+  `start()` must be called inside the running loop (or use `async with`).
+  `submit()` returns a `Job`; `await run()` returns the result. `caps=`
+  injects a fake board for tests. `pump_ms="auto"` uses the timer pump
+  (`RP2350_PUMP_MS`, 5 ms) when `caps.flag_spins` (rp2 with RP2350 in
+  `os.uname().machine`, kept in `caps.machine`): there, with a socket open,
+  the loop's poll spins through a `ThreadSafeFlag`'s Python ioctl ~50k times
+  a second and slows core 1 up to 2.7× (`docs/todos/hardware-verification.md`).
+  `stack_size="auto"` starts the worker with `WORKER_STACK_SIZE` (16 KB) on
+  MicroPython, whose own ~4 KB allows only 7–9 levels of recursion on rp2,
+  and keeps CPython's default (it refuses under 32 KB). It's decided on the
+  runtime, not `caps`, so a fake rp2 on CPython still works
+  (`docs/todos/rp2-core1-hazards.md`).
 
 Constraints that shape the design:
 

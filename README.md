@@ -44,9 +44,40 @@ asyncio.run(main())
   `slice_ms` (default 10) has passed. Its `return` value is the result.
 - A plain function on the `inline` backend blocks the loop until it returns.
 - Exceptions are re-raised in the awaiter. Jobs complete in submission order.
-- Pass data by value and return a fresh result: on rp2 nothing protects objects
-  shared between the cores. Keep hardware, networking and file I/O on core 0.
-  See `docs/todos/rp2-core1-hazards.md`.
+
+### On another core
+
+On rp2 (and the ESP32 `mpexec parallel` firmware) a job runs on the other
+core with no GIL. These rules come from measurements on a Pico 2 W and an
+RP2040 (`docs/todos/rp2-core1-hazards.md`):
+
+- **Pass data by value and return a fresh result.** Nothing protects objects
+  shared between the cores. A dict or list the loop is changing can be read
+  mid-resize.
+- **Define jobs in a module that has finished importing.** A job's global
+  lookups go to its module's dict. If the loop is still adding globals there,
+  about 1 lookup in 230 raises `NameError`.
+- **Allocate as little as you can.** Each collection that a job's garbage
+  triggers stalls the loop for the whole collection, 5–30 ms depending on the
+  live heap. Preallocate (`bytearray`, `memoryview`). A job that doesn't
+  allocate costs the loop nothing.
+- **No file writes in a job.** A flash write from either core pauses the
+  other one, by ~35 ms per 4 KB write. Write files on the loop, and expect
+  them to pause a running job.
+- **Register pin IRQs on core 0.** An IRQ registered from a job never fires,
+  soft or hard. One registered on the loop fires fine when a job toggles
+  the pin, and its handler runs on core 0.
+- **Recursion is limited.** The worker gets a 16 KB stack: ~45–50 levels of
+  Python recursion on rp2, about what the loop gets. Pass
+  `Executor(stack_size=...)` for more (on rp2 it comes out of the heap while
+  the worker runs).
+- **`sys.exit()` in a job reaches the awaiter**, and then ends the program
+  as it would on the loop. Awaited through `asyncio.wait_for()`, it escapes
+  the event loop.
+- **Ctrl-C stops only the loop.** The job carries on running on core 1, so
+  a new `Executor` gets `OSError: core1 in use` until the job finishes. A
+  soft reset (Ctrl-D) frees core 1 safely.
+- **Keep hardware and networking on core 0.** See the rules of thumb below.
 
 ## What is *not* a job
 
@@ -66,9 +97,11 @@ every job queued behind it.
 
 Rules of thumb:
 
-- **Don't share a peripheral across cores.** `machine.I2C` / `SPI` objects
-  aren't safe to drive from two cores at once. A job that touches the LCD's bus
-  will corrupt transactions from anything core 0 has on the same bus.
+- **Don't share a peripheral across cores.** `machine.I2C` / `SPI` / `ADC`
+  objects have no locking between cores. A job that touches the LCD's bus
+  will corrupt transactions from anything core 0 has on the same bus. Even
+  the ADC mixes up channels: with both cores reading, 1–16 reads in 100k
+  come back from the other core's channel.
 - **Don't pass a bound method of a live object.** `executor.run(manager.tick)`
   runs `tick` on core 1 while core 0 keeps reading and writing the same
   manager's dicts and lists, with no GIL in between. Give the job a snapshot
