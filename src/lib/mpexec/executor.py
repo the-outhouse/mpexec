@@ -1,5 +1,6 @@
 from .backends import InlineBackend, ThreadBackend
 from .caps import probe
+from .compat import MICROPYTHON
 from .job import Job
 
 AUTO = "auto"
@@ -8,6 +9,9 @@ INLINE = "inline"
 
 # How often the pump checks for finished jobs on RP2350 (see Executor).
 RP2350_PUMP_MS = 5
+
+# The worker's stack on MicroPython (see Executor). Its own default is ~4 KB.
+WORKER_STACK_SIZE = 16 * 1024
 
 
 class Executor:
@@ -35,14 +39,24 @@ class Executor:
     ``"auto"`` (default) polls every ``RP2350_PUMP_MS`` on RP2350 and waits on
     a ``ThreadSafeFlag`` everywhere else; ``None`` forces the flag; a number
     forces polling at that interval. See ``ThreadBackend``.
+
+    ``stack_size`` is the worker thread's stack in bytes: ``"auto"`` (default)
+    is ``WORKER_STACK_SIZE`` (16 KB) on MicroPython, whose own ~4 KB default
+    allows only 7-9 levels of Python recursion on rp2, and the platform
+    default on CPython; ``None`` keeps the platform default; a number is used
+    as is.
     """
 
     def __init__(self, backend=AUTO, caps=None, allow_timesliced=True, slice_ms=10,
-                 pump_ms=AUTO):
+                 pump_ms=AUTO, stack_size=AUTO):
         self.caps = caps if caps is not None else probe()
         if pump_ms == AUTO:
             pump_ms = RP2350_PUMP_MS if self.caps.flag_spins else None
+        if stack_size == AUTO:
+            # The runtime, not caps: CPython refuses stacks under 32 KB.
+            stack_size = WORKER_STACK_SIZE if MICROPYTHON else None
         self._pump_ms = pump_ms
+        self._stack_size = stack_size
         self._backend = self._choose(backend, allow_timesliced, slice_ms)
         self._started = False
 
@@ -53,7 +67,7 @@ class Executor:
         if backend == THREAD:
             if not self.caps.threads:
                 raise RuntimeError("thread backend requested but _thread is unavailable")
-            return ThreadBackend(self._pump_ms)
+            return ThreadBackend(self._pump_ms, self._stack_size)
         if backend == INLINE:
             return InlineBackend(slice_ms)
         raise ValueError("unknown backend {!r}".format(backend))
