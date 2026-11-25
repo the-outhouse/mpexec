@@ -39,6 +39,14 @@ the same offset. Each is from micropython.org:
 
 ## What the patch changes (`mpexec-parallel.patch`)
 
+The source is the `esp32-mpexec-parallel` branch of
+[the-outhouse/micropython](https://github.com/the-outhouse/micropython),
+merged into `mpexec-v1.29`. `build.sh` checks out `REF` (default
+`mpexec-v1.29`; see `../fork-checkout.sh`) into `build/micropython`. Built
+from `mpexec-v1.29` (`fb3c5ba0c`), both variants match the patch-built
+results (2026-11-25): `probe()` reads `parallel`, and `parallel-check.py`
+gives 1.99× / 1.90× on the P4 and 1.38× / 1.71× on the D1 mini.
+
 All of it is opt-in. A build without the new variant behaves exactly as stock.
 
 - `mpconfigport.h`: `MICROPY_PY_THREAD_GIL` becomes overridable (`#ifndef`).

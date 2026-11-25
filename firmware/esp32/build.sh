@@ -1,33 +1,34 @@
 #!/usr/bin/env bash
 # Build the mpexec "parallel" firmware for a dual-core ESP32 board: MicroPython
 # with no GIL and _thread pinned to core 0 (see README.md next to this script).
-# BOARD and VARIANT pick one of the patch's MPEXEC variants; the P4 by default.
+# BOARD and VARIANT pick one of the MPEXEC variants; the P4 by default. The
+# source is the-outhouse/micropython at REF (see ../fork-checkout.sh): by
+# default mpexec-v1.29, which has the esp32-mpexec-parallel branch merged.
 #
 #   firmware/esp32/build.sh                              # ESP32-P4 (pre-rev3)
 #   BOARD=ESP32_GENERIC VARIANT=MPEXEC firmware/esp32/build.sh   # classic ESP32
+#   REF=esp32-mpexec-parallel ...                        # the esp32 branch alone
 #
 # The image lands in firmware/esp32/build/firmware-<BOARD>-<VARIANT>.bin, and
 # the script prints the esptool line to flash it.
 #
 # Needs podman (or docker via RUNTIME=docker) and network access. The
-# MicroPython checkout is cached in firmware/esp32/build/, which is
+# MicroPython checkout is cached in firmware/esp32/build/micropython, which is
 # gitignored; delete it to start clean.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
-MP_REF="${MP_REF:-v1.29.0}"
+. "$HERE/../fork-checkout.sh"
+REF="${REF:-mpexec-v1.29}"
 IDF_IMAGE="${IDF_IMAGE:-docker.io/espressif/idf:v5.5.2}"
 BOARD="${BOARD:-ESP32_GENERIC_P4}"
 VARIANT="${VARIANT:-PRE_REV3_MPEXEC}"
 RUNTIME="${RUNTIME:-podman}"
 WORK="$HERE/build"
-MP="$WORK/micropython-$MP_REF"
+MP="$WORK/micropython"
 
 mkdir -p "$WORK"
-if [ ! -d "$MP" ]; then
-    git clone -q --depth 1 --branch "$MP_REF" https://github.com/micropython/micropython "$MP"
-    git -C "$MP" apply "$HERE/mpexec-parallel.patch"
-fi
+fork_checkout "$MP" "$REF"
 
 # Notes on the container script:
 # - The image's idf-component-manager (2.4.2) can't resolve esp_hosted 2.7.0's

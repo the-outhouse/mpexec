@@ -2,7 +2,10 @@
 
 **Status:** draft, not filed. Cause confirmed with a build (2026-11-20), and
 a fix that keeps E2's software spinlocks tested on the W6100-EVB-Pico2
-(2026-11-21, `firmware/rp2/e2-safe-spinlock.patch`).
+(2026-11-21, `firmware/rp2/e2-safe-spinlock.patch`) and the Pico 2 W
+(2026-11-25, the fork's `mpexec-v1.29`: `poll-spin.py` with a socket open
+~850 passes/s against stock v1.29.0's ~54,000, and the core-1 loop 3.32 s
+with or without it, against 3.42 → 4.65 s).
 Reproduced on stock v1.28.0, v1.29.0 and the v1.30.0-preview.298.g7622af7285
 nightly (Arm and RISC-V), and WIZnet's v1.27 and v1.29 lwIP builds. To file
 at <https://github.com/micropython/micropython/issues>.

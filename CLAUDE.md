@@ -43,24 +43,32 @@ is the dev/test host. Pure Python, no build step.
   `echo-stall-host.py` reproduce rp2's ~10 s lwIP write stall and the bytes
   it drops, `toe-poll.py` plus `toe-poll-host.py` take WIZnet's TOE
   build's sockets apart with a plain `select.poll` server (logs in `tests/ad-hoc/soak-logs/`, gitignored).
-- `firmware/esp32/` — patch + podman build script for the experimental
+- Firmware source lives in the fork
+  [the-outhouse/micropython](https://github.com/the-outhouse/micropython),
+  one branch per fix: `rp2-atomic-nowait` (the fix in
+  `docs/issues/rp2-atomic-section-sev.md`), `rp2350-e2-safe-spinlock` on top
+  of it (`docs/issues/rp2350-poll-spin.md`), `esp32-mpexec-parallel` and
+  `wiznet-toe-sockets` (on WIZnet's v1.29.0-WIZnet-timeout,
+  `docs/issues/wiznet-toe-sockets.md`). Boards run the integration branches:
+  `mpexec-v1.29` (v1.29.0 + the rp2 and esp32 branches) and
+  `mpexec-wiznet-v1.29` (WIZnet's + the TOE fix + the rp2 fixes,
+  cherry-picked). Both build scripts source `firmware/fork-checkout.sh` and
+  build `REF` (a fork branch, commit, or upstream/WIZnet tag; `FORK=` points
+  at a local clone to build an unpushed branch). The `.patch` files beside
+  them are the same changes as files.
+- `firmware/esp32/` — podman build script for the experimental
   no-GIL "mpexec parallel" firmware (`_thread` on core 0), one `MPEXEC` variant
   per dual-core board (ESP32-P4, classic ESP32). `stock/` holds the stock
   micropython.org images to go back to. Build cache in `build/` (gitignored).
   `firmware/rp2/stock/` holds stock micropython.org rp2 images: the WIZnet
   RP2040 boards' (W5500 and W5100S EVB-Pico, 1.29) and the Pico 2 W's (1.29,
-  the target, and 1.28, for comparisons). `firmware/rp2/wiznet-toe/` builds
-  WIZnet's TOE firmware (the chip's own TCP stack) with
-  `toe-sockets.patch`, which makes its sockets work under asyncio, for any
-  WIZnet board in that source (they all build `network_wiznet6k.c`; tested
-  on the W6100-EVB-Pico2 and W5500-EVB-Pico). `build.sh` also builds the
-  unpatched lwIP firmware (`STACK=lwip`) and RP2350 hardware-spinlock
-  variants (`SW_SPIN_LOCKS=0`, for testing only), stock MicroPython v1.29.0
-  (`UPSTREAM=1`) and extra patches (`EXTRA_PATCH="a.patch b.patch"`):
-  `firmware/rp2/atomic-nowait.patch` (the fix in
-  `docs/issues/rp2-atomic-section-sev.md`) and, on top of it,
-  `firmware/rp2/e2-safe-spinlock.patch` (the fix in
-  `docs/issues/rp2350-poll-spin.md`) (podman; build cache in
+  the target, and 1.28, for comparisons). `firmware/rp2/wiznet-toe/build.sh`
+  builds rp2 firmware for WIZnet boards, TOE mode (the chip's own TCP stack)
+  from `mpexec-wiznet-v1.29` by default, for any WIZnet board in that source
+  (they all build `network_wiznet6k.c`; tested on the W6100-EVB-Pico2 and
+  W5500-EVB-Pico). It also builds lwIP (`STACK=lwip`), RP2350
+  hardware-spinlock variants (`SW_SPIN_LOCKS=0`, for testing only) and any
+  other ref, e.g. stock `REF=v1.29.0` (podman; build cache in
   `firmware/rp2/build/`).
 - `docs/boards/` — the per-board results tables (`README.md`), how to test a
   new board (`testing.md`, the `--profile common` soak) and how to build the

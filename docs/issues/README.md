@@ -15,7 +15,7 @@ and `tests/ad-hoc/`; the issue file links to it rather than repeating it.
   asyncio's poll stops sleeping while an lwIP socket is open, so core 0 runs
   flat out and core 1 slows by up to 2.7×. Still in the v1.30.0 nightly, Arm
   and RISC-V. Cause confirmed: the pico-sdk's software spinlocks (erratum E2)
-  set the event bit. Fix tested on the W6100: MicroPython's own mutexes on
+  set the event bit. Fix tested on the W6100 and the Pico 2 W: MicroPython's own mutexes on
   one E2-safe hardware spinlock (`firmware/rp2/e2-safe-spinlock.patch`), the
   rest left on software spinlocks. mpexec works around its share (the timer
   pump). **Status:** draft, not filed.

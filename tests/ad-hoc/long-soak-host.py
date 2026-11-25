@@ -38,9 +38,8 @@ import zlib
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, "..", ".."))
 BOARD_SCRIPT = os.path.join(HERE, "long-soak.py")
-ELF = os.path.join(ROOT, "firmware", "esp32", "build", "micropython-v1.29.0", "ports", "esp32",
-                   "build-ESP32_GENERIC_P4-PRE_REV3_MPEXEC", "micropython.elf")
-PATCH = os.path.join(ROOT, "firmware", "esp32", "mpexec-parallel.patch")
+FW_SRC = os.path.join(ROOT, "firmware", "esp32", "build", "micropython")   # firmware/esp32/build.sh's checkout
+ELF = os.path.join(FW_SRC, "ports", "esp32", "build-ESP32_GENERIC_P4-PRE_REV3_MPEXEC", "micropython.elf")
 IDF_IMAGE = os.environ.get("IDF_IMAGE", "docker.io/espressif/idf:v5.5.2")
 
 CRASH_RE = re.compile(r"Guru Meditation|^rst:|ESP-ROM:|abort\(\) was called|Backtrace:|"
@@ -219,7 +218,8 @@ def save_build_info(log, elf):
     info = {}
     for key, cmd in (("repo_head", ["git", "-C", ROOT, "rev-parse", "HEAD"]),
                      ("repo_dirty", ["git", "-C", ROOT, "status", "--porcelain"]),
-                     ("patch_blob", ["git", "-C", ROOT, "hash-object", PATCH])):
+                     ("firmware_head", ["git", "-C", FW_SRC, "rev-parse", "HEAD"]),
+                     ("firmware_dirty", ["git", "-C", FW_SRC, "status", "--porcelain", "--untracked-files=no"])):
         try:
             info[key] = subprocess.run(cmd, capture_output=True, text=True).stdout.strip()
         except OSError:

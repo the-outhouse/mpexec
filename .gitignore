@@ -19,3 +19,6 @@ firmware/*/build/
 
 # Soak run logs (tests/ad-hoc/long-soak-host.py)
 tests/ad-hoc/soak-logs/
+
+# Release images staged for gh release (firmware/release/<tag>/)
+firmware/release/

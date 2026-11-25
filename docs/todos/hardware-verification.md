@@ -642,9 +642,13 @@ dual-band WiFi 6, 4 MB embedded PSRAM. Stock `ESP32_GENERIC_C5` v1.29.0
 
 ESP32-D0WD-V3, 2× Xtensa 240 MHz, no PSRAM, WiFi. Stock `ESP32_GENERIC`
 v1.29.0 (`firmware/esp32/stock/`, sha256 `e67ad601…bd95f6`) and the mpexec
-parallel `ESP32_GENERIC` `MPEXEC` build, both at 0x1000. mpremote often can't
-get a raw REPL on this board after a soak, so these were run from the friendly
-REPL over pyserial (`import demo`, `import pcheck`).
+parallel `ESP32_GENERIC` `MPEXEC` build, both at 0x1000. mpremote fails to
+get a raw REPL on about every other connect to this board, even freshly reset
+with no thread running: it hangs or prints `could not enter raw repl`. A
+script driving the raw REPL over pyserial without touching DTR/RTS never
+failed (15 of 15), so it's the connect, not the firmware. Retry the
+mpremote command, or run from the friendly REPL over pyserial (`import demo`,
+`import pcheck`), as these were.
 
 | | stock | mpexec parallel |
 |---|---|---|

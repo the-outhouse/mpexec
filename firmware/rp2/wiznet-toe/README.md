@@ -6,29 +6,41 @@ itself (the TCP offload engine), with no lwIP on the RP2350. One client gets
 ([../../../docs/issues/rp2-lwip-send-stall.md](../../../docs/issues/rp2-lwip-send-stall.md)).
 But WIZnet's socket driver can't serve concurrent connections from asyncio
 ([../../../docs/issues/wiznet-toe-sockets.md](../../../docs/issues/wiznet-toe-sockets.md)).
-`toe-sockets.patch` fixes that in `extmod/network_wiznet6k.c`.
+The fix is the `wiznet-toe-sockets` branch of
+[the-outhouse/micropython](https://github.com/the-outhouse/micropython), in
+`extmod/network_wiznet6k.c` (also in this folder as `toe-sockets.patch`).
 
 **Status:** tested on the W6100-EVB-Pico2 (2026-11-19, including a 10 h
 soak) and the W5500-EVB-Pico-PoE (2026-11-20), not yet offered to
 WIZnet. Built from WIZnet's v1.29.0-WIZnet-timeout source (`fix-wiznet-timeout`
-@ `7395f7408`, pico-sdk `98a542c1a`). Other WIZnet boards build the same
-driver but are untested.
+@ `7395f7408`, pico-sdk `98a542c1a`). The default build,
+`mpexec-wiznet-v1.29` (that source with the TOE fix and the rp2 fixes,
+`85932cfca`), passes on both boards (2026-11-25): all six `toe-poll.py`
+cases, `atomic-spin.py` at ~820 passes/s with core 1 busy, and
+`poll-spin.py` at ~1,800/s with a socket open, as in the results below.
+Other WIZnet boards build the same driver but are untested.
 
 ## Build and flash
 
 ```shell
-firmware/rp2/wiznet-toe/build.sh                 # W6100-EVB-Pico2, patched
-PATCH=0 firmware/rp2/wiznet-toe/build.sh         # the same source unpatched, for comparisons
+firmware/rp2/wiznet-toe/build.sh                 # W6100-EVB-Pico2, TOE, mpexec-wiznet-v1.29
 BOARD=W5500_EVB_PICO firmware/rp2/wiznet-toe/build.sh    # W5500-EVB-Pico(-PoE), RP2040
 BOARD=W5500_EVB_PICO2 firmware/rp2/wiznet-toe/build.sh   # another WIZnet board (untested)
-STACK=lwip firmware/rp2/wiznet-toe/build.sh      # WIZnet's lwIP build, unpatched
+STACK=lwip firmware/rp2/wiznet-toe/build.sh      # the lwIP build of the same source
 STACK=lwip SW_SPIN_LOCKS=0 firmware/rp2/wiznet-toe/build.sh   # ...with RP2350 hardware spinlocks
-UPSTREAM=1 PATCH=0 BOARD=W5500_EVB_PICO firmware/rp2/wiznet-toe/build.sh   # stock v1.29.0, TOE mode
-EXTRA_PATCH=firmware/rp2/atomic-nowait.patch ...   # one more patch on top
+REF=wiznet-toe-sockets~1 firmware/rp2/wiznet-toe/build.sh  # WIZnet's source, unfixed
+REF=wiznet-toe-sockets firmware/rp2/wiznet-toe/build.sh    # WIZnet's + the TOE fix alone
+REF=v1.29.0 BOARD=W5500_EVB_PICO firmware/rp2/wiznet-toe/build.sh  # stock v1.29.0, TOE mode
+FORK=~/code/micropython REF=my-branch ...        # an unpushed branch of a local clone
 ```
 
-Every WIZnet board in that source, the W5500 and W5100S ones included,
-builds `extmod/network_wiznet6k.c` (`network.WIZNET6K`), so the patch
+The source comes from the fork (`firmware/fork-checkout.sh`). `REF` is one
+of its branches (`mpexec-wiznet-v1.29` is WIZnet's v1.29 with the TOE fix
+and the rp2 fixes from `mpexec-v1.29`), a commit, or an upstream or WIZnet
+tag. To try a change, commit it on a branch of the fork and build that.
+
+Every WIZnet board in WIZnet's source, the W5500 and W5100S ones included,
+builds `extmod/network_wiznet6k.c` (`network.WIZNET6K`), so the fix
 applies to all of them. Stock MicroPython's W5500 and W5100S boards use the
 older `network_wiznet5k.c` (`network.WIZNET5K`) instead, which this patch
 doesn't touch. In TOE mode that driver can't serve asyncio at all: its
@@ -38,10 +50,10 @@ fails. `SW_SPIN_LOCKS=0` is only for testing
 back erratum RP2350-E2.
 
 The script needs podman (or `RUNTIME=docker`) and network access. It builds
-the toolchain image from `Containerfile` on first use, fetches WIZnet's
-source into `firmware/rp2/build/wiznet` (gitignored), switches the board to
-TOE (`MICROPY_PY_LWIP 0`), applies the patch, and writes
-`firmware/rp2/build/TOE-<BOARD>-patched.uf2`. A rebuild takes about a minute.
+the toolchain image from `Containerfile` on first use, checks `REF` out into
+`firmware/rp2/build/micropython` (gitignored; local edits there are thrown
+away), switches the board to TOE (`MICROPY_PY_LWIP 0`), and writes
+`firmware/rp2/build/TOE-<BOARD>-<REF>.uf2`. A rebuild takes about a minute.
 
 To flash: hold BOOTSEL (or `mpremote bootloader`), and copy the UF2 onto the
 `RP2350` drive (`RPI-RP2` on an RP2040 board). The filesystem is kept. Bring the network up with

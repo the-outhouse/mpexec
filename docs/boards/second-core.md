@@ -22,7 +22,9 @@ for the decision.
 
 ## What the patch does
 
-`firmware/esp32/mpexec-parallel.patch`, against MicroPython v1.29.0. A
+The `esp32-mpexec-parallel` branch of
+[the-outhouse/micropython](https://github.com/the-outhouse/micropython), on
+MicroPython v1.29.0, merged into `mpexec-v1.29`, which `build.sh` builds. A
 build without one of its variants behaves exactly as stock.
 
 1. **Builds without the GIL** (`MICROPY_PY_THREAD_GIL=0`), and pins `_thread`
@@ -83,14 +85,16 @@ name. **Keep `mpexec parallel` in the name**, or `caps.py` won't trust the
 build. If the board already has variants, start from one, as the P4's
 `PRE_REV3_MPEXEC` starts from `PRE_REV3`. Then:
 
-1. Make the change in the build tree (`firmware/esp32/build/micropython-v1.29.0/`).
-2. Build it with `BOARD=<board> VARIANT=MPEXEC firmware/esp32/build.sh`.
-3. Regenerate the patch from that tree. Stage only the source files: `git add`
-   the new variant file and anything under `ports/` or `py/` you changed, but not
-   `managed_components/` or a rewritten `lockfiles/` entry, which a failed
-   configure can leave behind. Then
-   `git diff --cached > ../../mpexec-parallel.patch`.
-4. Check that the patch still applies to a fresh v1.29.0 checkout.
+1. Make the change on the `esp32-mpexec-parallel` branch in a clone of the
+   fork, and commit it. Commit only source files: the new variant file and
+   anything under `ports/` or `py/` you changed, not `managed_components/`
+   or a rewritten `lockfiles/` entry, which a failed configure can leave
+   behind.
+2. Build it before pushing, from the clone:
+   `FORK=~/code/micropython REF=esp32-mpexec-parallel BOARD=<board> VARIANT=MPEXEC firmware/esp32/build.sh`.
+   `firmware/esp32/build/micropython` is only a build cache; edits made
+   there are thrown away on the next build.
+3. Push the branch and merge it into `mpexec-v1.29`.
 
 A new CPU architecture would also need a `gc_helper_get_regs_and_sp()` that
 gets every register the caller might hold onto the stack. RISC-V and Xtensa

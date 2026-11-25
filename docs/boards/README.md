@@ -22,6 +22,7 @@ backend picks:
 | Board | Chip, cores | Python heap free | Network | Firmware | `threading` | Loop lag, thread / blocking | Two-thread speed-up, no-alloc / alloc |
 |---|---|---|---|---|---|---|---|
 | Pico 2 W | RP2350, 2× Arm 150 MHz | 449 KB | WiFi | stock 1.28 | **parallel** | 1 / 1,338 ms | not run |
+| Pico 2 W | RP2350, 2× Arm 150 MHz | 442 KB | WiFi | `mpexec-v1.29` (fork) | **parallel** | 1 / 1,394 ms | 1.90× / 1.80× |
 | W6100-EVB-Pico2 | RP2350, 2× Arm 150 MHz | 457 KB | W6100 Ethernet | WIZnet 1.27 | **parallel** | 1 / 1,320 ms | 1.76× / 1.64× |
 | Pico | RP2040, 2× M0+ 125 MHz | 238 KB | none | stock 1.27 | **parallel** | 2 / 2,789 ms | not run |
 | W5500-EVB-Pico-PoE | RP2040, 2× M0+ 125 MHz | 192 KB | W5500 Ethernet | stock 1.29 | **parallel** | 1 / 2,911 ms | 1.94× / 1.75× |
