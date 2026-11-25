@@ -11,8 +11,8 @@ or run every case, each from a fresh soft reset, with the host driver
 Needs mpexec deployed (./deploy.py). Each case prints one or more lines
 starting ``RESULT <case>`` with its findings as key=value pairs. Cases:
 
-- ``stack``: deepest Python recursion on core 0, in a job with the default
-  thread stack, and in a job after ``_thread.stack_size(16 * 1024)``.
+- ``stack``: deepest Python recursion on core 0, and in a job with the
+  firmware's default thread stack (~4 KB), mpexec's default (16 KB) and 32 KB.
 - ``exc``: a job raising ValueError, MemoryError and SystemExit. Does the
   awaiter get each one, and does the worker survive for the next job?
 - ``flash0``: core 0 writes files while a job on core 1 runs a tight loop.
@@ -77,16 +77,11 @@ def deepest():
 async def case_stack():
     depth, how = deepest()
     result("stack", where="core0", depth=depth, error=repr(how))
-    async with Executor(backend="thread") as ex:
-        depth, how = await ex.run(deepest)
-    result("stack", where="job-default", depth=depth, error=repr(how))
-    _thread.stack_size(16 * 1024)
-    try:
-        async with Executor(backend="thread") as ex:
+    for where, size in (("job-firmware-default", None), ("job-mpexec-default", "auto"),
+                        ("job-32k", 32 * 1024)):
+        async with Executor(backend="thread", stack_size=size) as ex:
             depth, how = await ex.run(deepest)
-    finally:
-        _thread.stack_size(0)
-    result("stack", where="job-16k", depth=depth, error=repr(how))
+        result("stack", where=where, depth=depth, error=repr(how))
 
 
 # ---- exceptions -------------------------------------------------------------
@@ -109,11 +104,14 @@ def ok():
 
 async def try_job(ex, fn):
     job = ex.submit(fn)
+    # Wait on the job's event, then read the result here: a SystemExit raised
+    # inside wait_for()'s task would escape the event loop and end the script.
     try:
-        value = await asyncio.wait_for(job.wait(), 3)
-        return "returned %r" % (value,)
+        await asyncio.wait_for(job._event.wait(), 3)
     except asyncio.TimeoutError:
         return "no result after 3 s"
+    try:
+        return "returned %r" % (job.result(),)
     except BaseException as e:
         return "raised %s" % type(e).__name__
 
