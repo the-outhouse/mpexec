@@ -30,7 +30,9 @@ is the dev/test host. Pure Python, no build step.
 - `tests/lib/mpexec/*Test.py` — unittest suite. `tests/ad-hoc/` holds on-device
   scripts, listed with what each one tells you in `tests/ad-hoc/README.md`
   (keep it current when adding one) (`probe-caps.py`, `gc-stall.py`, `gc-tuning.py`, `parallel-check.py`,
-  `gc-soak.py`, `alloc-cost.py`, `gc-race.py`, `grow-race.py`), plus the long soak:
+  `gc-soak.py`, `alloc-cost.py`, `gc-race.py`, `grow-race.py`), `rp2-core1-hazards.py`
+  plus `rp2-core1-hazards-host.py` (what a core-1 job can and can't do, Ctrl-C
+  and soft resets mid-job), plus the long soak:
   `long-soak.py` runs on the board and `long-soak-host.py` drives it from the
   host (`--profile common` for the same load on every board); `sensor-node.py`
   plus `sensor-node-host.py` run the Outhouse handshake crypto blocking or on
