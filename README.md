@@ -153,3 +153,46 @@ Results for every board tested so far, and how to test a new one or give an
 ESP32 its second core, are in [docs/boards/](docs/boards/README.md).
 
 Flashing MicroPython onto a Pico 2 / ESP32 is covered in the Outhouse Framework's README.
+
+## Running the Ad-hoc Test Suite
+
+The unit tests run on CPython. The scripts in [tests/ad-hoc/](tests/ad-hoc/README.md)
+run on a real board and show what it actually does: real cores, GC pauses,
+flash, IRQs, network stalls and long soaks. Run them with `tests/run_adhoc.py`:
+
+```shell
+python tests/run_adhoc.py --list                                  # every test and how it runs
+python tests/run_adhoc.py -d /dev/ttyACM0 probe-caps              # a plain board script
+python tests/run_adhoc.py -d /dev/ttyACM0 gc-race churn 120       # calls main('churn', 120)
+python tests/run_adhoc.py -d /dev/ttyACM0 rp2-core1-hazards --cases exc   # a host driver
+python tests/run_adhoc.py -d /dev/ttyACM0 echo-stall 3 60         # board script + host load over the network
+python tests/run_adhoc.py -d /dev/ttyACM0 --log long-soak --profile common
+```
+
+You don't need to deploy first. Before each run, the runner gets the board
+ready:
+
+- **The library:** copies `src/lib/mpexec` to `/lib/mpexec`, but only files
+  whose sha256 has changed, and deletes files no longer in `src/`.
+- **The board's root:** deletes copies of ad-hoc scripts left there by earlier
+  runs. It also deletes the demo `/main.py`, which runs on every soft reset
+  and keeps core 1 busy (`--keep-main` keeps it).
+
+Then it runs the test the way that script needs:
+
+| Script | How it runs |
+|---|---|
+| plain | `mpremote run` |
+| has a `main()` | copied over and called with ARGS: Python literals, or strings; `key=value` for keyword arguments |
+| `NAME-host.py` that takes `-d` | run on the host with `-d PORT` and ARGS; it drives the board over serial |
+| `NAME-host.py` that takes the board's IP | starts `NAME.py` on the board, waits for its `IP` line, then runs the host driver against that address |
+
+Anything after the test's name goes to the test, including options such as
+`--cases`. `--no-sync` leaves the board's files alone. `--log` also writes the
+output to `tests/ad-hoc/soak-logs/` (gitignored), named after the time, the
+test and the board.
+
+Network tests use WIZnet Ethernet if the board has it, and otherwise WiFi
+from `/wifi.json` (`{"ssid": ..., "key": ...}`). What each script tells you
+is listed in [tests/ad-hoc/README.md](tests/ad-hoc/README.md). How to run a
+new board through them is in [docs/boards/testing.md](docs/boards/testing.md).
