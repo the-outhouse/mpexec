@@ -167,5 +167,6 @@ mpremote run tests/ad-hoc/probe-caps.py
 ```
 
 `deploy.py` is intentionally minimal (skips `__pycache__/`, `*.md`).
-The Outhouse Framework's `tools/deploy` has the full tool (`--mpy`, stale pruning). See
-`docs/todos/tooling.md` before porting pieces of it.
+The Outhouse Framework's `tools/deploy` has the full tool. See
+`docs/todos/tooling.md` before porting pieces of it (only stale-file pruning
+is wanted).

@@ -41,6 +41,6 @@ here and lives in its own todos, e.g. its `docs/todos/mpexec-integration.md`.
 - [esp32-gc-lock.md](esp32-gc-lock.md) — DONE 2026-11-15: the no-GIL
   firmware's GC lock is now a spinning CAS lock like rp2's, replacing a
   FreeRTOS recursive mutex. Allocation dropped from 2–3× stock to ~1.1×.
-- [tooling.md](tooling.md) — when to borrow the Outhouse Framework's deploy
-  and freeze tools (`--mpy`, stale-file pruning, frozen firmware) instead of
-  the minimal `deploy.py`.
+- [tooling.md](tooling.md) — when to borrow stale-file pruning from the
+  Outhouse Framework's deploy tool for the minimal `deploy.py`. `--mpy` and
+  freezing aren't needed here.

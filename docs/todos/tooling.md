@@ -11,10 +11,6 @@ and `tools/freeze/` builds frozen firmware.
 
 Borrow pieces when they're needed:
 
-- **`--mpy`**, once the package grows: precompiled bytecode removes the
-  import-time parse cost. Carry over the three rules that are load-bearing over
-  there: delete the shadowing `.py`, check the mpy ABI first, and pass `-s` so
-  the compile is deterministic.
 - **Stale pruning**, once modules get renamed or removed.
 - ~~**Freeze**~~: not needed here (decided 2026-11-18). The Outhouse
   Framework's freeze tool freezes mpexec along with the app that uses it, so
