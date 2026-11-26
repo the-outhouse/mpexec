@@ -21,9 +21,11 @@ become the record), or fold the useful background into `docs/notes/`.
 - [outhouse-integration.md](outhouse-integration.md) — how the Outhouse
   Framework would consume mpexec: crypto verify/ECDH as the first offloaded
   job, then heavy `LoopRunner` ticks.
-- [scheduling-policy.md](scheduling-policy.md) — beyond one FIFO lane:
-  priorities, cancelling queued jobs, back-pressure, and letting core 0 help
-  out when core 1's queue backs up.
+- [scheduling-policy.md](scheduling-policy.md) — DONE 2026-11-26: beyond one
+  FIFO lane. `job.cancel()`, `Executor(max_jobs=)` with `QueueFull`,
+  `submit_urgent()`, and per-job and executor stats, checked across cores on
+  the Pico 2 W and RP2040. Core 0 helping out and per-job affinity were
+  decided against (a second inline `Executor` is the loop lane).
 - [esp32-pinned-core.md](esp32-pinned-core.md) — custom esp32 firmware (worker
   pinned to the other core, GIL off) so Python runs on both cores. Running on
   an Olimex ESP32-P4-DevKit: 1.99× on allocation-free jobs, 1.91× on

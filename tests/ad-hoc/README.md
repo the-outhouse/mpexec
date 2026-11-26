@@ -39,6 +39,7 @@ it and how to read its output. The results they produced are in
 | [gc-race.py](gc-race.py) | Fast repro of the no-GIL soak crash: dict resizes on one core while the other collects (`rehash`, `fixed` control, `churn`) | A panic within minutes on an affected build, none on a fixed one |
 | [rp2-core1-hazards.py](rp2-core1-hazards.py) + [rp2-core1-hazards-host.py](rp2-core1-hazards-host.py) | What a job on core 1 can and can't do: its stack depth, exceptions (`SystemExit`), globals read during a dict resize, flash writes from either core, `Pin.irq` registered on either core, the ADC from both cores, and (host) Ctrl-C and soft resets mid-job. mpexec | The rows of `docs/todos/rp2-core1-hazards.md`. The host runs every case from a fresh soft reset and reports a hang |
 | [grow-race.py](grow-race.py) | Two threads grow distinct live sets from a fresh soft reset, so the split heap grows while both allocate | The split-heap-auto growth race (`docs/issues/gc-split-heap-auto-lock.md`): duplicate blocks or a crash if present |
+| [scheduling-check.py](scheduling-check.py) | Cancel (queued, and a running generator), `max_jobs`, urgent jobs and stats on the real worker, then 1,200 jobs with every other one cancelled while core 1 drains the queue. mpexec | `ALL OK`, or which check failed: on the race, any job that hung, ran after being cancelled, or ended twice |
 
 ### Soaks
 

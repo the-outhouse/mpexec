@@ -32,7 +32,8 @@ is the dev/test host. Pure Python, no build step.
   (keep it current when adding one) (`probe-caps.py`, `gc-stall.py`, `gc-tuning.py`, `parallel-check.py`,
   `gc-soak.py`, `alloc-cost.py`, `gc-race.py`, `grow-race.py`), `rp2-core1-hazards.py`
   plus `rp2-core1-hazards-host.py` (what a core-1 job can and can't do, Ctrl-C
-  and soft resets mid-job), plus the long soak:
+  and soft resets mid-job), `scheduling-check.py` (cancel, `max_jobs`, urgent
+  jobs and stats on the real worker, cancels racing core 1), plus the long soak:
   `long-soak.py` runs on the board and `long-soak-host.py` drives it from the
   host (`--profile common` for the same load on every board); `sensor-node.py`
   plus `sensor-node-host.py` run the Outhouse handshake crypto blocking or on
@@ -100,15 +101,21 @@ is the dev/test host. Pure Python, no build step.
   Verified on a Pico 2 W (1.28), a Pico RP2040 (1.27) and an Olimex
   ESP32-P4-DevKit (1.29 `PRE_REV3`, no C6), the ESP32 target
   (`docs/todos/hardware-verification.md`, `docs/todos/esp32-pinned-core.md`).
-- `workqueue.py` — `WorkQueue`: single-consumer FIFO. The worker *blocks* on a
-  lock when the queue is empty (no polling). `_waiting` makes `put()` release
-  `_avail` only when it's held, because releasing an unlocked lock raises on
-  MicroPython.
+- `workqueue.py` — `WorkQueue`: single consumer, two FIFOs (urgent drained
+  first). The worker *blocks* on a lock when the queue is empty (no polling).
+  `_waiting` makes `put()` release `_avail` only when it's held, because
+  releasing an unlocked lock raises on MicroPython. `remove()` takes an item
+  back under the same mutex `get()` pops under, so a cancel and the worker
+  can't both get a job.
 - `job.py` — `Job`: plain or generator function. `run()` (thread side) drains
   a generator to its `return` value; `run_cooperative(slice_ms)` (loop side)
   `await asyncio.sleep(0)`s at the job's yields once `slice_ms` has passed.
   `run()` catches `BaseException`, so a `SystemExit` reaches the awaiter instead
-  of ending the worker. Coroutine jobs are rejected on CPython. On MicroPython they're
+  of ending the worker. `cancel()` unqueues a pending job (via the backend's
+  `remove`) or sets `_stop`, which a running generator job checks at each
+  `yield`. The worker stamps `started_ms`/`ended_ms` (`wait_ms`, `run_ms`)
+  before the hand-off. `_finish()` calls the executor's `_on_done`, which keeps
+  the `max_jobs` count and `stats()`. Coroutine jobs are rejected on CPython. On MicroPython they're
   indistinguishable from generators, so don't pass them. Results are read via
   `await job.wait()`. `Job` deliberately has no `__await__`, because that can't
   be written portably across the two runtimes.
@@ -120,9 +127,12 @@ is the dev/test host. Pure Python, no build step.
   and parks on a loop-side `asyncio.Event` that `submit()` sets when none are,
   so nothing of mpexec's sits in asyncio's poll set. `stop()` queues a sentinel:
   queued jobs still run, and the thread exits (freeing core 1).
-  `InlineBackend` runs jobs one at a time in a loop task.
+  `InlineBackend` runs jobs one at a time in a loop task. Both backends take
+  `submit(job, urgent)` and `remove(job)`.
 - `executor.py` — `Executor(backend="auto"|"thread"|"inline", caps=None,
-  allow_timesliced=True, slice_ms=10, pump_ms="auto", stack_size="auto")`.
+  allow_timesliced=True, slice_ms=10, pump_ms="auto", stack_size="auto",
+  max_jobs=None)`. `submit()`/`submit_urgent()` raise `QueueFull` at
+  `max_jobs` (jobs queued or running); `run()`/`run_urgent()` wait for room.
   `start()` must be called inside the running loop (or use `async with`).
   `submit()` returns a `Job`; `await run()` returns the result. `caps=`
   injects a fake board for tests. `pump_ms="auto"` uses the timer pump

@@ -5,7 +5,7 @@ import time
 import unittest
 from unittest import mock
 
-from mpexec import INLINE, THREAD, Capabilities, Executor, backends, executor
+from mpexec import INLINE, THREAD, Capabilities, Executor, QueueFull, backends, executor
 from mpexec.executor import RP2350_PUMP_MS, WORKER_STACK_SIZE
 
 
@@ -39,6 +39,38 @@ async def not_a_job():
 
 def exits():
     sys.exit(3)
+
+
+def gate(flag, log=None):
+    """Generator job that holds the lane until ``flag[0]`` is set. It yields
+    throughout, so it works on both backends and can be cancelled."""
+    try:
+        while not flag[0]:
+            yield
+            time.sleep(0.001)
+    finally:
+        if log is not None:
+            log.append("closed")
+    return "opened"
+
+
+def record(log, item):
+    log.append(item)
+    return item
+
+
+async def started(job):
+    for _ in range(500):
+        if job.started_ms is not None:
+            return
+        await asyncio.sleep(0.002)
+    raise AssertionError("job never started")
+
+
+async def finished(job):
+    """Wait for ``job`` without raising its exception here (a CancelledError
+    escaping wait_for() would look like this test being cancelled)."""
+    await asyncio.wait_for(job._event.wait(), 2)
 
 
 class FakeThread:
@@ -108,6 +140,119 @@ class _BackendContract:
     async def test_submit_before_start_raises(self):
         with self.assertRaises(RuntimeError):
             Executor(backend=self.BACKEND, **self.EXTRA).submit(add, 1)
+
+    # ---- scheduling: cancel, max_jobs, urgent, stats ------------------------
+
+    async def test_cancel_queued_job_never_runs(self):
+        flag = [False]
+        log = []
+        async with Executor(backend=self.BACKEND, **self.EXTRA) as ex:
+            holder = ex.submit(gate, flag)
+            await started(holder)
+            queued = ex.submit(record, log, "ran")
+            self.assertTrue(queued.cancel())
+            self.assertTrue(queued.cancelled())
+            self.assertEqual(0, ex.pending())
+            flag[0] = True
+            self.assertEqual("opened", await holder.wait())
+            self.assertEqual(1, await ex.run(add, 1))
+            with self.assertRaises(asyncio.CancelledError):
+                queued.result()
+        self.assertEqual([], log)
+        self.assertIsNone(queued.wait_ms)
+        self.assertIsNone(queued.run_ms)
+
+    async def test_cancel_running_generator_stops_at_next_yield(self):
+        flag = [False]
+        log = []
+        async with Executor(backend=self.BACKEND, **self.EXTRA) as ex:
+            job = ex.submit(gate, flag, log)
+            await started(job)
+            self.assertFalse(job.cancel())       # running: not guaranteed
+            await finished(job)
+            self.assertTrue(job.cancelled())
+            self.assertEqual(["closed"], log)    # the generator was closed
+            self.assertEqual(2, await ex.run(add, 2))   # the lane survives
+
+    async def test_cancel_finished_job_is_a_no_op(self):
+        async with Executor(backend=self.BACKEND, **self.EXTRA) as ex:
+            job = ex.submit(add, 4)
+            self.assertEqual(4, await job.wait())
+            self.assertFalse(job.cancel())
+            self.assertFalse(job.cancelled())
+            self.assertEqual(4, job.result())
+
+    async def test_max_jobs_rejects_when_full(self):
+        flag = [False]
+        async with Executor(backend=self.BACKEND, max_jobs=2, **self.EXTRA) as ex:
+            holder = ex.submit(gate, flag)
+            second = ex.submit(add, 1)
+            self.assertTrue(ex.full())
+            with self.assertRaises(QueueFull):
+                ex.submit(add, 2)
+            with self.assertRaises(QueueFull):
+                ex.submit_urgent(add, 2)
+            flag[0] = True
+            await holder.wait()
+            self.assertEqual(1, await second.wait())
+            self.assertEqual(0, ex.active())
+            self.assertEqual(3, await ex.run(add, 3))
+            self.assertEqual(2, ex.stats()["rejected"])
+
+    async def test_cancelling_a_queued_job_frees_its_slot(self):
+        flag = [False]
+        async with Executor(backend=self.BACKEND, max_jobs=2, **self.EXTRA) as ex:
+            holder = ex.submit(gate, flag)
+            await started(holder)
+            queued = ex.submit(add, 1)
+            self.assertTrue(queued.cancel())
+            self.assertEqual(1, ex.active())
+            third = ex.submit(add, 3)            # room again
+            flag[0] = True
+            self.assertEqual(3, await third.wait())
+
+    async def test_run_waits_for_room(self):
+        flag = [False]
+        async with Executor(backend=self.BACKEND, max_jobs=1, **self.EXTRA) as ex:
+            holder = ex.submit(gate, flag)
+            waiting = asyncio.create_task(ex.run(add, 5))
+            await asyncio.sleep(0.05)
+            self.assertFalse(waiting.done())
+            self.assertEqual(1, ex.active())     # not submitted yet
+            flag[0] = True
+            self.assertEqual(5, await asyncio.wait_for(waiting, 2))
+            self.assertEqual("opened", await holder.wait())
+
+    async def test_urgent_job_goes_ahead_of_queued_ones(self):
+        flag = [False]
+        log = []
+        async with Executor(backend=self.BACKEND, **self.EXTRA) as ex:
+            holder = ex.submit(gate, flag)
+            await started(holder)
+            jobs = [ex.submit(record, log, "a"), ex.submit(record, log, "b"),
+                    ex.submit_urgent(record, log, "urgent")]
+            flag[0] = True
+            for job in jobs:
+                await job.wait()
+            self.assertEqual("x", await ex.run_urgent(record, log, "x"))
+        self.assertEqual(["urgent", "a", "b", "x"], log)
+
+    async def test_stats_count_and_time_jobs(self):
+        async with Executor(backend=self.BACKEND, **self.EXTRA) as ex:
+            ok = ex.submit(spin, 0.03)
+            await ok.wait()
+            with self.assertRaises(ValueError):
+                await ex.run(boom)
+            stats = ex.stats(reset=True)
+            self.assertEqual(0, ex.stats()["submitted"])
+        self.assertEqual(2, stats["submitted"])
+        self.assertEqual(1, stats["completed"])
+        self.assertEqual(1, stats["failed"])
+        self.assertEqual(0, stats["cancelled"])
+        self.assertGreaterEqual(ok.run_ms, 25)
+        self.assertGreaterEqual(ok.wait_ms, 0)
+        self.assertGreaterEqual(stats["worst_run_ms"], 25)
+        self.assertGreaterEqual(stats["total_run_ms"], stats["worst_run_ms"])
 
 
 class ThreadBackendTest(_BackendContract, unittest.IsolatedAsyncioTestCase):
@@ -179,6 +324,19 @@ class ThreadBackendTest(_BackendContract, unittest.IsolatedAsyncioTestCase):
             self.assertEqual(before, _thread.stack_size())
             self.assertEqual(3, await ex.run(add, 3))
 
+    async def test_inline_executor_runs_alongside_as_a_loop_lane(self):
+        # Affinity without an API: a second, inline executor is the loop lane,
+        # with its own queue, cancel and stats, beside the one worker thread.
+        flag = [False]
+        async with Executor(backend=THREAD, **self.EXTRA) as worker, \
+                Executor(backend=INLINE) as loop_lane:
+            holder = worker.submit(gate, flag)
+            await started(holder)
+            self.assertEqual(7, await loop_lane.run(add, 7))   # not stuck behind it
+            flag[0] = True
+            self.assertEqual("opened", await holder.wait())
+            self.assertEqual(1, loop_lane.stats()["completed"])
+
     async def test_can_restart_after_stop(self):
         async with Executor(backend=THREAD, **self.EXTRA) as ex:
             self.assertEqual(1, await ex.run(add, 1))
@@ -203,6 +361,18 @@ class TimerPumpTest(ThreadBackendTest):
             self.assertEqual(0, ex._backend._outstanding)
             self.assertFalse(ex._backend._wake.is_set())   # parked, not polling
             self.assertEqual(2, await ex.run(add, 2))
+
+    async def test_cancelled_job_leaves_pump_idle(self):
+        flag = [False]
+        async with Executor(backend=THREAD, **self.EXTRA) as ex:
+            holder = ex.submit(gate, flag)
+            await started(holder)
+            self.assertTrue(ex.submit(add, 1).cancel())
+            flag[0] = True
+            await holder.wait()
+            await asyncio.sleep(0.02)
+            self.assertEqual(0, ex._backend._outstanding)
+            self.assertFalse(ex._backend._wake.is_set())   # parked, not polling
 
     async def test_stop_while_idle(self):
         ex = Executor(backend=THREAD, **self.EXTRA)

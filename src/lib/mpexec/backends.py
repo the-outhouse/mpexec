@@ -1,5 +1,4 @@
 from .compat import ThreadSafeFlag, _thread, asyncio, sleep_ms
-from .job import RUNNING
 from .workqueue import WorkQueue
 
 _STOP = object()
@@ -64,11 +63,19 @@ class ThreadBackend:
         finally:
             _thread.stack_size(previous)    # don't change other threads' stacks
 
-    def submit(self, job):
-        self._queue.put(job)
+    def submit(self, job, urgent=False):
+        self._queue.put(job, urgent)
         if self._wake is not None:
             self._outstanding += 1
             self._wake.set()
+
+    def remove(self, job):
+        """Take a queued job back before the worker gets it; True if taken."""
+        if not self._queue.remove(job):
+            return False
+        if self._wake is not None:
+            self._outstanding -= 1    # it will never reach the done-list
+        return True
 
     def pending(self):
         return len(self._queue)
@@ -78,7 +85,6 @@ class ThreadBackend:
             job = self._queue.get()
             if job is _STOP:
                 break
-            job.state = RUNNING
             job.run()
             with self._done_lock:
                 self._done.append(job)
@@ -135,6 +141,7 @@ class InlineBackend:
 
     def __init__(self, slice_ms=10):
         self._slice_ms = slice_ms
+        self._urgent = []
         self._pending = []
         self._wake = None
         self._task = None
@@ -144,22 +151,29 @@ class InlineBackend:
         self._wake = asyncio.Event()
         self._task = asyncio.create_task(self._run())
 
-    def submit(self, job):
-        self._pending.append(job)
+    def submit(self, job, urgent=False):
+        (self._urgent if urgent else self._pending).append(job)
         self._wake.set()
 
+    def remove(self, job):
+        for jobs in (self._urgent, self._pending):
+            for i in range(len(jobs)):
+                if jobs[i] is job:
+                    jobs.pop(i)
+                    return True
+        return False
+
     def pending(self):
-        return len(self._pending)
+        return len(self._urgent) + len(self._pending)
 
     async def _run(self):
         while True:
-            while not self._pending:
+            while not (self._urgent or self._pending):
                 if self._stopping:
                     return
                 self._wake.clear()
                 await self._wake.wait()
-            job = self._pending.pop(0)
-            job.state = RUNNING
+            job = (self._urgent or self._pending).pop(0)
             await job.run_cooperative(self._slice_ms)
             job._finish()
             await asyncio.sleep(0)

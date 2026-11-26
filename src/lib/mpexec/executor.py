@@ -1,6 +1,6 @@
 from .backends import InlineBackend, ThreadBackend
 from .caps import probe
-from .compat import MICROPYTHON
+from .compat import MICROPYTHON, asyncio
 from .job import Job
 
 AUTO = "auto"
@@ -12,6 +12,23 @@ RP2350_PUMP_MS = 5
 
 # The worker's stack on MicroPython (see Executor). Its own default is ~4 KB.
 WORKER_STACK_SIZE = 16 * 1024
+
+
+class QueueFull(Exception):
+    """``submit()`` on an executor already holding ``max_jobs`` jobs."""
+
+
+def _new_stats():
+    return {
+        "submitted": 0,     # accepted by submit()
+        "rejected": 0,      # refused with QueueFull
+        "completed": 0,     # returned a result
+        "failed": 0,        # raised (other than cancellation)
+        "cancelled": 0,     # cancelled, queued or at a yield
+        "worst_wait_ms": 0,     # longest submitted-to-started
+        "worst_run_ms": 0,      # longest started-to-finished
+        "total_run_ms": 0,
+    }
 
 
 class Executor:
@@ -45,10 +62,20 @@ class Executor:
     allows only 7-9 levels of Python recursion on rp2, and the platform
     default on CPython; ``None`` keeps the platform default; a number is used
     as is.
+
+    ``max_jobs`` caps the jobs submitted and not yet finished (queued or
+    running), so a flood can't grow the queue until the heap runs out. When
+    it's reached, ``submit()`` raises ``QueueFull`` (shed the work) and
+    ``await run()`` waits for room. ``None`` (default) means no cap.
+
+    Scheduling: one worker, jobs started in submission order, except that
+    ``submit_urgent()`` / ``run_urgent()`` jobs go ahead of every normal job
+    not yet started. ``job.cancel()`` drops a queued job. ``stats()`` counts
+    jobs and their worst wait and run times.
     """
 
     def __init__(self, backend=AUTO, caps=None, allow_timesliced=True, slice_ms=10,
-                 pump_ms=AUTO, stack_size=AUTO):
+                 pump_ms=AUTO, stack_size=AUTO, max_jobs=None):
         self.caps = caps if caps is not None else probe()
         if pump_ms == AUTO:
             pump_ms = RP2350_PUMP_MS if self.caps.flag_spins else None
@@ -59,6 +86,10 @@ class Executor:
         self._stack_size = stack_size
         self._backend = self._choose(backend, allow_timesliced, slice_ms)
         self._started = False
+        self.max_jobs = max_jobs
+        self._active = 0           # submitted, not yet finished
+        self._room = None          # asyncio.Event: set when a job finishes
+        self._stats = _new_stats()
 
     def _choose(self, backend, allow_timesliced, slice_ms):
         if backend == AUTO:
@@ -85,21 +116,85 @@ class Executor:
         """Jobs queued but not yet started."""
         return self._backend.pending()
 
+    def active(self):
+        """Jobs submitted and not yet finished: what ``max_jobs`` caps."""
+        return self._active
+
+    def full(self):
+        return self.max_jobs is not None and self._active >= self.max_jobs
+
     def start(self):
         if self._started:
             raise RuntimeError("executor already started")
+        self._room = asyncio.Event()
         self._backend.start()
         self._started = True
 
-    def submit(self, fn, *args, **kwargs):
+    def _submit(self, fn, args, kwargs, urgent):
         if not self._started:
             raise RuntimeError("executor not started")
+        if self.full():
+            self._stats["rejected"] += 1
+            raise QueueFull("executor already has {} jobs".format(self._active))
         job = Job(fn, args, kwargs)
-        self._backend.submit(job)
+        job._remove = self._backend.remove
+        job._on_done = self._done
+        self._active += 1
+        self._stats["submitted"] += 1
+        self._backend.submit(job, urgent)
         return job
 
+    def submit(self, fn, *args, **kwargs):
+        """Queue ``fn(*args, **kwargs)``; returns its ``Job``. Raises
+        ``QueueFull`` when ``max_jobs`` jobs are already in."""
+        return self._submit(fn, args, kwargs, False)
+
+    def submit_urgent(self, fn, *args, **kwargs):
+        """As ``submit()``, but ahead of every normal job not yet started."""
+        return self._submit(fn, args, kwargs, True)
+
+    async def _wait_for_room(self):
+        while self._started and self.full():
+            self._room.clear()
+            await self._room.wait()
+
     async def run(self, fn, *args, **kwargs):
-        return await self.submit(fn, *args, **kwargs).wait()
+        """Submit and await the result, first waiting for room if
+        ``max_jobs`` jobs are already in."""
+        await self._wait_for_room()
+        return await self._submit(fn, args, kwargs, False).wait()
+
+    async def run_urgent(self, fn, *args, **kwargs):
+        await self._wait_for_room()
+        return await self._submit(fn, args, kwargs, True).wait()
+
+    def _done(self, job):
+        """Every job's ``_finish()`` lands here, on the loop."""
+        self._active -= 1
+        s = self._stats
+        if job.cancelled():
+            s["cancelled"] += 1
+        elif job._exc is not None:
+            s["failed"] += 1
+        else:
+            s["completed"] += 1
+        wait = job.wait_ms
+        if wait is not None and wait > s["worst_wait_ms"]:
+            s["worst_wait_ms"] = wait
+        run = job.run_ms
+        if run is not None:
+            s["total_run_ms"] += run
+            if run > s["worst_run_ms"]:
+                s["worst_run_ms"] = run
+        if self._room is not None:
+            self._room.set()
+
+    def stats(self, reset=False):
+        """Counts and worst times since start (or the last reset), as a dict."""
+        s = self._stats
+        if reset:
+            self._stats = _new_stats()
+        return dict(s)
 
     async def stop(self):
         """Finish queued jobs, then release the lane."""

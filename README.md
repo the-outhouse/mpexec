@@ -43,7 +43,34 @@ asyncio.run(main())
   speed. On the `inline` backend the loop gets control back at a `yield` once
   `slice_ms` (default 10) has passed. Its `return` value is the result.
 - A plain function on the `inline` backend blocks the loop until it returns.
-- Exceptions are re-raised in the awaiter. Jobs complete in submission order.
+- Exceptions are re-raised in the awaiter. Jobs start in submission order,
+  except urgent ones (below).
+
+### Scheduling
+
+There's one worker, so jobs queue. The executor gives you some control over
+that queue:
+
+```python
+from mpexec import Executor, QueueFull
+
+ex = Executor(max_jobs=8)            # at most 8 jobs queued or running
+try:
+    job = ex.submit(verify, pub, msg, sig)
+except QueueFull:
+    ...                              # shed the work; `await ex.run(...)` waits for room instead
+ex.submit_urgent(fn, *args)          # ahead of every normal job not yet started
+job.cancel()                         # True: it was queued and never runs
+print(job.wait_ms, job.run_ms, ex.stats())
+```
+
+- `job.cancel()` on a running job returns False. A running *generator* job
+  still stops at its next `yield`. Either way, a cancelled job's awaiter gets
+  `asyncio.CancelledError`, and `job.cancelled()` tells you it happened.
+- `ex.stats(reset=False)` counts jobs submitted, rejected, completed, failed
+  and cancelled, with the worst wait and run times.
+- For work that has to stay on the loop but should still be queued and
+  counted, run a second `Executor(backend="inline")` beside the thread one.
 
 ### On another core
 
