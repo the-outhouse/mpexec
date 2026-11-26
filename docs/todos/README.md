@@ -4,6 +4,9 @@ Sketches for work not yet done, one file per idea, each opening with a
 **Status:** line. When one lands, mark it DONE with the date (its decisions
 become the record), or fold the useful background into `docs/notes/`.
 
+Work on the Outhouse Framework's side (using mpexec there) is out of scope
+here and lives in its own todos, e.g. its `docs/todos/mpexec-integration.md`.
+
 ## Current sketches
 
 - [hardware-verification.md](hardware-verification.md) — run
@@ -18,9 +21,6 @@ become the record), or fold the useful background into `docs/notes/`.
   registered from core 1, unlocked peripherals. Fixed in mpexec: the worker's
   4 KB stack (now 16 KB) and `SystemExit` killing the worker. DONE 2026-11-25:
   the rules are in the README.
-- [outhouse-integration.md](outhouse-integration.md) — how the Outhouse
-  Framework would consume mpexec: crypto verify/ECDH as the first offloaded
-  job, then heavy `LoopRunner` ticks.
 - [scheduling-policy.md](scheduling-policy.md) — DONE 2026-11-26: beyond one
   FIFO lane. `job.cancel()`, `Executor(max_jobs=)` with `QueueFull`,
   `submit_urgent()`, and per-job and executor stats, checked across cores on

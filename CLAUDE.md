@@ -10,8 +10,9 @@ parallel), a GIL-timesliced thread on esp32/unix/CPython, or cooperatively on th
 loop when `_thread` is absent. It was split out of the Outhouse Framework,
 whose single asyncio loop and `LoopRunner` let one slow tick or a 700 ms crypto
 verify stall everything. See `docs/notes/original-idea.md` for the background
-and the approach. The Outhouse Framework is the intended first consumer
-(`docs/todos/outhouse-integration.md`).
+and the approach. The Outhouse Framework is the intended first consumer. Its side
+of that (the handshake crypto as the first jobs) is the Outhouse Framework's
+`docs/todos/mpexec-integration.md`, not a todo here.
 
 In docs, call it "the Outhouse Framework" and don't use relative paths to its
 repo (no `../pico2-boiler`): name its files as "the Outhouse Framework's
