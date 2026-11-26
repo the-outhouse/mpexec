@@ -54,4 +54,5 @@ def main(SECONDS):
     print("main  : iters=%d errors=%d exc=%s" % (n, errors, exc))
     print("worker:", stats)
 
-main(180)
+if __name__ == "__main__":
+    main(180)

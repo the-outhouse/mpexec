@@ -12,10 +12,11 @@ docs/todos/tooling.md for when to borrow the Outhouse Framework's full deploy to
 
 Requires the project's dependencies (pip install -r requirements.in).
 """
-import argparse
 import os
 import subprocess
 import sys
+
+import click
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(ROOT, "src")
@@ -36,28 +37,27 @@ def staged():
     return dirs, files
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("-d", "--device", help="serial device (default: auto)")
-    parser.add_argument("--dry-run", action="store_true")
-    parser.add_argument("--run", action="store_true", help="run main.py afterwards")
-    args = parser.parse_args()
-
+@click.command(help=__doc__.splitlines()[0],
+               context_settings={"help_option_names": ["-h", "--help"]})
+@click.option("-d", "--device", help="Serial device (default: auto).")
+@click.option("--dry-run", is_flag=True, help="List what would be copied; copy nothing.")
+@click.option("--run", is_flag=True, help="Run main.py afterwards.")
+def main(device, dry_run, run):
     dirs, files = staged()
-    if args.dry_run:
+    if dry_run:
         print("\n".join(files))
         return
 
     cmd = ["mpremote"]
-    if args.device:
-        cmd += ["connect", args.device]
+    if device:
+        cmd += ["connect", device]
     # `fs cp` won't create parent dirs and `fs mkdir` fails on existing ones,
     # so make the tree on-device first, tolerating dirs that already exist.
     mkdirs = "import os\nfor d in {!r}:\n try: os.mkdir(d)\n except OSError: pass".format(dirs)
     cmd += ["exec", mkdirs]
     for f in files:
         cmd += ["+", "fs", "cp", os.path.join(SRC, f), ":" + f]
-    if args.run:
+    if run:
         cmd += ["+", "run", os.path.join(SRC, "main.py")]
     else:
         cmd += ["+", "soft-reset"]

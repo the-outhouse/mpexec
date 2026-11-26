@@ -19,13 +19,13 @@ Copies the board script over, then:
 
 Needs mpremote and pyserial (requirements.txt) and mpexec deployed.
 """
-import argparse
 import os
 import random
 import subprocess
 import sys
 import time
 
+import click
 import serial
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -120,7 +120,13 @@ def after_reset(r, label):
     if not ok:
         print("%s: no 'soft reboot' within 5 s (%r)" % (label, buf[-80:]))
         return False
-    buf, ok = r.read_until(PROMPT, 30)
+    # With no main.py the prompt can arrive in the same read as the banner.
+    rest = buf.split(b"soft reboot", 1)[1]
+    if PROMPT in rest:
+        buf, ok = rest, True
+    else:
+        buf, ok = r.read_until(PROMPT, 30)
+        buf = rest + buf
     if not ok:
         print("%s: no prompt within 30 s after the soft reboot (%r)" % (label, buf[-80:]))
         return False
@@ -171,22 +177,23 @@ def interrupt_cases(port, resets):
     r.prompt()
 
 
-def main():
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("-d", "--device", default="/dev/ttyACM0")
-    ap.add_argument("--cases", default=",".join(CASES))
-    ap.add_argument("--resets", type=int, default=10)
-    ap.add_argument("--no-cases", action="store_true")
-    ap.add_argument("--no-interrupt", action="store_true")
-    a = ap.parse_args()
-
-    out = mpremote(a.device, "cp", BOARD_SCRIPT, ":rp2_core1_hazards.py")
+@click.command(help=__doc__.splitlines()[0],
+               context_settings={"help_option_names": ["-h", "--help"]})
+@click.option("-d", "--device", default="/dev/ttyACM0", show_default=True)
+@click.option("--cases", default=",".join(CASES), show_default=True,
+              help="Comma-separated board cases to run.")
+@click.option("--resets", type=int, default=10, show_default=True,
+              help="Random Ctrl-C/Ctrl-D soft resets after the first.")
+@click.option("--no-cases", is_flag=True, help="Skip the board cases.")
+@click.option("--no-interrupt", is_flag=True, help="Skip the Ctrl-C and soft-reset checks.")
+def main(device, cases, resets, no_cases, no_interrupt):
+    out = mpremote(device, "cp", BOARD_SCRIPT, ":rp2_core1_hazards.py")
     if out.returncode:
         sys.exit("copy failed: " + out.stderr)
-    if not a.no_cases:
-        run_cases(a.device, [c for c in a.cases.split(",") if c])
-    if not a.no_interrupt:
-        interrupt_cases(a.device, a.resets)
+    if not no_cases:
+        run_cases(device, [c for c in cases.split(",") if c])
+    if not no_interrupt:
+        interrupt_cases(device, resets)
 
 
 if __name__ == "__main__":

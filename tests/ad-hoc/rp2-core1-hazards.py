@@ -31,6 +31,7 @@ starting ``RESULT <case>`` with its findings as key=value pairs. Cases:
   for Ctrl-C and soft reset).
 """
 import gc
+import os
 import sys
 import time
 
@@ -168,8 +169,10 @@ def write_files(tag):
 
 
 def check_file(tag):
+    """True if FILE holds what write_files(tag) wrote. Removes FILE."""
     with open(FILE, "rb") as f:
         got = f.read()
+    os.remove(FILE)
     want = bytes((tag + i) & 0xFF for i in range(256)) * (FILE_BYTES // 256)
     return got == want
 

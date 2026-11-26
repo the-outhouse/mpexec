@@ -13,7 +13,6 @@ mpexec deployed and /wifi.json. Ctrl-C ends the run and still writes the summary
 The keys are made fresh each run (a throwaway Ed25519 CA, X25519 board keys)
 and are never the fleet's.
 """
-import argparse
 import hashlib
 import hmac
 import importlib.util
@@ -26,7 +25,9 @@ import sys
 import tempfile
 import threading
 import time
+import types
 
+import click
 from cryptography.hazmat.primitives.asymmetric import ed25519, x25519
 from cryptography.hazmat.primitives import serialization
 
@@ -423,25 +424,28 @@ def summarize(rows, start, log):
 
 # ---------------------------------------------------------------- main
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("-d", "--device", default="/dev/ttyUSB0")
-    ap.add_argument("--outhouse", required=True, help="checkout of the Outhouse Framework")
-    ap.add_argument("--mode", choices=("thread", "blocking"), default="thread")
-    ap.add_argument("--minutes", type=float, default=10)
-    ap.add_argument("--label", default="")
-    ap.add_argument("--hub-port", type=int, default=7444)
-    ap.add_argument("--node-port", type=int, default=7445)
-    ap.add_argument("--hub-hold-s", type=float, default=30, help="hub drops the node's link after this")
-    ap.add_argument("--busmons", type=int, default=2)
-    ap.add_argument("--busmon-every", type=float, default=20)
-    ap.add_argument("--busmon-hold-s", type=float, default=10)
-    ap.add_argument("--touch-pin", type=int, default=4)
-    ap.add_argument("--board-ip", default="192.168.1.123", help="for the host's own address lookup")
-    ap.add_argument("--no-copy", action="store_true")
-    ap.add_argument("--copy-via-repl", action="store_true",
-                    help="copy through the friendly REPL when mpremote can't get a raw REPL")
-    args = ap.parse_args()
+@click.command(help=__doc__.split("\n\n")[0],
+               context_settings={"help_option_names": ["-h", "--help"]})
+@click.option("-d", "--device", default="/dev/ttyUSB0", show_default=True)
+@click.option("--outhouse", required=True, help="Checkout of the Outhouse Framework.")
+@click.option("--mode", type=click.Choice(("thread", "blocking")), default="thread", show_default=True)
+@click.option("--minutes", type=float, default=10, show_default=True)
+@click.option("--label", default="")
+@click.option("--hub-port", type=int, default=7444, show_default=True)
+@click.option("--node-port", type=int, default=7445, show_default=True)
+@click.option("--hub-hold-s", type=float, default=30, show_default=True,
+              help="Hub drops the node's link after this.")
+@click.option("--busmons", type=int, default=2, show_default=True)
+@click.option("--busmon-every", type=float, default=20, show_default=True)
+@click.option("--busmon-hold-s", type=float, default=10, show_default=True)
+@click.option("--touch-pin", type=int, default=4, show_default=True)
+@click.option("--board-ip", default="192.168.1.123", show_default=True,
+              help="For the host's own address lookup.")
+@click.option("--no-copy", is_flag=True)
+@click.option("--copy-via-repl", is_flag=True,
+              help="Copy through the friendly REPL when mpremote can't get a raw REPL.")
+def main(**kw):
+    args = types.SimpleNamespace(**kw)
 
     start = time.strftime("%Y%m%d-%H%M%S")
     log = lsh.Log(os.path.join(HERE, "soak-logs", "%s-node-%s" % (start, args.label or args.mode)))

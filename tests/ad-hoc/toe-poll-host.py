@@ -8,8 +8,11 @@
 #   silent   a connects and stays silent 3 s before sending (accept readiness)
 #   four     4 clients open together, 20 rounds of 4 KB echoes in turn
 #   serial   10 short connections in a row, each closed with BYE
-import socket, sys, time, os
-ip, which = sys.argv[1], sys.argv[2]; T0 = time.time()
+import os, socket, time
+
+import click
+
+ip = None; T0 = time.time()
 
 def say(*a):
     print("%6.1f" % (time.time() - T0), *a, flush=True)
@@ -48,35 +51,49 @@ def retry(name, n=5):
         if s: return s
         time.sleep(1)
 
-if which == "held":
-    a = conn("a"); echo(a, "a"); b = conn("b")
-    if b: echo(b, "b"); echo(a, "a"); echo(b, "b"); bye(b, "b")
-    bye(a, "a")
-elif which == "byeclose":
-    a = conn("a"); echo(a, "a"); bye(a, "a"); time.sleep(1)
-    b = retry("b")
-    if b: echo(b, "b"); bye(b, "b")
-elif which == "peerclose":
-    a = conn("a"); echo(a, "a"); a.close(); say("a closed by host; waiting 4 s"); time.sleep(4)
-    b = retry("b")
-    if b: echo(b, "b"); bye(b, "b")
-elif which == "silent":
-    a = conn("a"); say("a silent for 3 s"); time.sleep(3); echo(a, "a"); bye(a, "a")
-elif which == "four":
-    cs = [conn("c%d" % i) for i in range(4)]; good = [0] * 4; dead = set(); t = time.time()
-    for i, s in enumerate(cs):
-        if s is None: dead.add(i)
-    for r in range(20):
+CASES = ("held", "byeclose", "peerclose", "silent", "four", "serial")
+
+
+@click.command(context_settings={"help_option_names": ["-h", "--help"]})
+@click.argument("board_ip")
+@click.argument("which", metavar="CASE", type=click.Choice(CASES))
+def main(board_ip, which):
+    """Run one CASE against toe-poll.py on BOARD_IP (cases above)."""
+    global ip, T0
+    ip = board_ip; T0 = time.time()
+    if which == "held":
+        a = conn("a"); echo(a, "a"); b = conn("b")
+        if b: echo(b, "b"); echo(a, "a"); echo(b, "b"); bye(b, "b")
+        bye(a, "a")
+    elif which == "byeclose":
+        a = conn("a"); echo(a, "a"); bye(a, "a"); time.sleep(1)
+        b = retry("b")
+        if b: echo(b, "b"); bye(b, "b")
+    elif which == "peerclose":
+        a = conn("a"); echo(a, "a"); a.close(); say("a closed by host; waiting 4 s"); time.sleep(4)
+        b = retry("b")
+        if b: echo(b, "b"); bye(b, "b")
+    elif which == "silent":
+        a = conn("a"); say("a silent for 3 s"); time.sleep(3); echo(a, "a"); bye(a, "a")
+    elif which == "four":
+        cs = [conn("c%d" % i) for i in range(4)]; good = [0] * 4; dead = set(); t = time.time()
         for i, s in enumerate(cs):
-            if i in dead: continue
-            if echo(s, "c%d" % i, 4096, quiet=True): good[i] += 1
-            else: dead.add(i)
-    say("good echoes per client", good, "in %.1f s" % (time.time() - t))
-    for i, s in enumerate(cs):
-        if s and i not in dead: bye(s, "c%d" % i)
-elif which == "serial":
-    for i in range(10):
-        s = conn("s%d" % i)
-        if s: echo(s, "s%d" % i); bye(s, "s%d" % i)
-        time.sleep(0.3)
-say("=== done")
+            if s is None: dead.add(i)
+        for r in range(20):
+            for i, s in enumerate(cs):
+                if i in dead: continue
+                if echo(s, "c%d" % i, 4096, quiet=True): good[i] += 1
+                else: dead.add(i)
+        say("good echoes per client", good, "in %.1f s" % (time.time() - t))
+        for i, s in enumerate(cs):
+            if s and i not in dead: bye(s, "c%d" % i)
+    elif which == "serial":
+        for i in range(10):
+            s = conn("s%d" % i)
+            if s: echo(s, "s%d" % i); bye(s, "s%d" % i)
+            time.sleep(0.3)
+    say("=== done")
+
+
+if __name__ == "__main__":
+    main()

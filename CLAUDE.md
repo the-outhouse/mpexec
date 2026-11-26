@@ -163,10 +163,21 @@ python tests/run_tests.py        # discovers tests/**/*Test.py
 python tests/run_tests.py -v
 python src/main.py               # desktop demo
 ./deploy.py [-d /dev/ttyACM0] [--dry-run] [--run]   # mpremote copy of src/
-mpremote run tests/ad-hoc/probe-caps.py
+python tests/run_adhoc.py --list                    # the on-device tests
+python tests/run_adhoc.py -d /dev/ttyACM0 [--log] NAME [ARGS...]
 ```
 
-`deploy.py` is intentionally minimal (skips `__pycache__/`, `*.md`).
-The Outhouse Framework's `tools/deploy` has the full tool. See
-`docs/todos/tooling.md` before porting pieces of it (only stale-file pruning
-is wanted).
+`deploy.py` is intentionally minimal (skips `__pycache__/`, `*.md`), and it
+copies the demo `main.py`. For tests use `tests/run_adhoc.py`: it syncs
+`/lib/mpexec` by sha256 (deleting stale files), clears old script copies and
+the demo `main.py` from the board's root, then runs the script the way it
+needs (plain `mpremote run`, `main(*ARGS)`, its `-host.py` driver with
+`-d PORT`, or the board script plus a host driver on its `IP` line). A board
+script with a `main()` must not call it at import (guard it with
+`if __name__ == "__main__":`). Its helpers are unit tested in
+`tests/RunAdhocTest.py`.
+
+Host-side scripts take their arguments with click (in `requirements.in`), not
+argparse. `run_adhoc` treats a `-host.py` with a `click.option("-d", ...)`
+as a driver that talks to the board over serial. Any other `-host.py` takes
+the board's IP as its first argument.

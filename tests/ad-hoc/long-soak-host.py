@@ -19,7 +19,6 @@ script copies long-soak.py to the board as /long_soak.py and runs
 reboot and starts the soak again, so an overnight run keeps going and counts
 the crashes.
 """
-import argparse
 import bisect
 import json
 import os
@@ -33,7 +32,10 @@ import subprocess
 import sys
 import threading
 import time
+import types
 import zlib
+
+import click
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, "..", ".."))
@@ -635,27 +637,28 @@ def decode_crashes(log):
     print("decoded %d addresses -> %s" % (len(addrs), os.path.join(log.dir, "decode.txt")))
 
 
-def main():
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("-d", "--device", default="/dev/ttyACM0")
-    ap.add_argument("--hours", type=float)
-    ap.add_argument("--minutes", type=float)
-    ap.add_argument("--expect", choices=("parallel", "timesliced"),
-                    help="the threading probe() must report (a CONFIG event otherwise)")
-    ap.add_argument("--label", default="")
-    ap.add_argument("--profile", choices=sorted(PROFILES), default="default",
-                    help="'common': the same load on every board, sized for the smallest "
-                         "(a d1mini: ~100 KB free); use it to compare boards")
-    ap.add_argument("--clients", type=int, help="echo clients (profile default)")
-    ap.add_argument("--payload", type=int, nargs=2, metavar=("LO", "HI"),
-                    help="echo message size range in bytes (profile default)")
-    ap.add_argument("--gap-ms", type=float, default=0, help="pause between echoes per client (0: flat out)")
-    ap.add_argument("--no-copy", action="store_true", help="don't copy long-soak.py to the board first")
-    ap.add_argument("--decode", action="store_true", help="addr2line crash addresses afterwards (podman)")
-    ap.add_argument("--local", action="store_true", help="run the board script on CPython instead")
-    ap.add_argument("--board-opts", help="JSON options for long-soak.py, e.g. '{\"precollect\": false}'")
-    ap.add_argument("--elf", default=ELF, help="firmware elf to keep with the log, or 'none' (stock)")
-    args = ap.parse_args()
+@click.command(help=__doc__.split("\n\n")[0],
+               context_settings={"help_option_names": ["-h", "--help"]})
+@click.option("-d", "--device", default="/dev/ttyACM0", show_default=True)
+@click.option("--hours", type=float)
+@click.option("--minutes", type=float)
+@click.option("--expect", type=click.Choice(("parallel", "timesliced")),
+              help="The threading probe() must report (a CONFIG event otherwise).")
+@click.option("--label", default="")
+@click.option("--profile", type=click.Choice(sorted(PROFILES)), default="default", show_default=True,
+              help="'common': the same load on every board, sized for the smallest "
+                   "(a d1mini: ~100 KB free); use it to compare boards.")
+@click.option("--clients", type=int, help="Echo clients (profile default).")
+@click.option("--payload", type=int, nargs=2, metavar="LO HI",
+              help="Echo message size range in bytes (profile default).")
+@click.option("--gap-ms", type=float, default=0, help="Pause between echoes per client (0: flat out).")
+@click.option("--no-copy", is_flag=True, help="Don't copy long-soak.py to the board first.")
+@click.option("--decode", is_flag=True, help="addr2line crash addresses afterwards (podman).")
+@click.option("--local", is_flag=True, help="Run the board script on CPython instead.")
+@click.option("--board-opts", help="JSON options for long-soak.py, e.g. '{\"precollect\": false}'.")
+@click.option("--elf", default=ELF, help="Firmware elf to keep with the log, or 'none' (stock).")
+def main(**kw):
+    args = types.SimpleNamespace(**kw)
     prof = PROFILES[args.profile]
     args.clients = args.clients or prof["clients"]
     args.payload = args.payload or prof["payload"]

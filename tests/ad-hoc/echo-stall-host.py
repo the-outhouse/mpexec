@@ -5,11 +5,12 @@
 # The 60 s socket timeout outlasts any stall, so a client that times out is
 # missing bytes for good: compare "sent" with the board's "claimed written".
 #   python tests/ad-hoc/echo-stall-host.py BOARD_IP N SECONDS [LO HI]
-import socket, sys, time, os, random, threading
-ip = sys.argv[1]; n = int(sys.argv[2]); dur = float(sys.argv[3])
-lo = int(sys.argv[4]) if len(sys.argv) > 4 else 1024; hi = int(sys.argv[5]) if len(sys.argv) > 5 else 8192
-end = time.time() + dur; stats = []
-def client(i):
+import os, random, socket, threading, time
+
+import click
+
+
+def client(i, ip, end, lo, hi, stats):
     worst = 0; cnt = 0; sent = 0; recvd = 0; err = ""
     try:
         s = socket.create_connection((ip, 7008), timeout=60)
@@ -26,8 +27,23 @@ def client(i):
     except Exception as e:
         err = " %r at %s" % (e, time.strftime("%T"))
     stats.append((i, cnt, recvd, worst, sent, err))
-ts = [threading.Thread(target=client, args=(i,)) for i in range(n)]
-[t.start() for t in ts]; [t.join() for t in ts]
-for i, cnt, recvd, w, sent, err in sorted(stats):
-    print("client %d msgs %d %.0f KB/s worst rtt %.2f s, sent %d got back %d (%d missing)%s"
-          % (i, cnt, recvd / 1024 / dur, w, sent, recvd, sent - recvd, err))
+
+
+@click.command(context_settings={"help_option_names": ["-h", "--help"]})
+@click.argument("board_ip")
+@click.argument("n", type=int)
+@click.argument("seconds", type=float)
+@click.argument("lo", type=int, default=1024)
+@click.argument("hi", type=int, default=8192)
+def main(board_ip, n, seconds, lo, hi):
+    """N echo clients against echo-stall.py on BOARD_IP for SECONDS."""
+    end = time.time() + seconds; stats = []
+    ts = [threading.Thread(target=client, args=(i, board_ip, end, lo, hi, stats)) for i in range(n)]
+    [t.start() for t in ts]; [t.join() for t in ts]
+    for i, cnt, recvd, w, sent, err in sorted(stats):
+        print("client %d msgs %d %.0f KB/s worst rtt %.2f s, sent %d got back %d (%d missing)%s"
+              % (i, cnt, recvd / 1024 / seconds, w, sent, recvd, sent - recvd, err))
+
+
+if __name__ == "__main__":
+    main()

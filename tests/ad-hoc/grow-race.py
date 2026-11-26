@@ -57,4 +57,5 @@ def main():
         len(mine), bad, res["n"], res["bad"], res["exc"], time.ticks_diff(time.ticks_ms(), t0)))
 
 
-main()
+if __name__ == "__main__":
+    main()

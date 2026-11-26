@@ -8,6 +8,26 @@ it and how to read its output. The results they produced are in
 
 ## Running them
 
+Use the runner, which prepares the board and runs each kind of script the
+right way:
+
+```shell
+python tests/run_adhoc.py --list                       # every test and how it runs
+python tests/run_adhoc.py -d PORT probe-caps           # plain script
+python tests/run_adhoc.py -d PORT gc-race churn 120    # main(*ARGS); key=value for keywords
+python tests/run_adhoc.py -d PORT rp2-core1-hazards --cases exc   # host driver, gets -d PORT
+python tests/run_adhoc.py -d PORT echo-stall 3 60      # board script + host driver on its IP
+python tests/run_adhoc.py -d PORT --log long-soak --profile common
+```
+
+Before each run it syncs `src/lib/mpexec` to `/lib/mpexec` (only changed
+files, by sha256, and deletes stale ones), deletes copies of these scripts
+left in the board's root, and deletes a `/main.py` that is the demo
+(`--keep-main` keeps it): it runs on every soft reset and holds core 1.
+`--no-sync` skips all that. `--log` also writes the output to `soak-logs/`.
+
+By hand, without the runner:
+
 - **Plain scripts:** `mpremote connect PORT run tests/ad-hoc/NAME.py`.
 - **Scripts with a `main()`:** copy them over and import, for example
   `mpremote connect PORT cp tests/ad-hoc/pump-bench.py :pump_bench.py + exec "import pump_bench; pump_bench.main()"`.
