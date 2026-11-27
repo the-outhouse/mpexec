@@ -87,7 +87,7 @@ locks are separate. On RP2040 it compiles to the same pico-sdk calls as before.
 
 It sits on top of [rp2-atomic-section-sev.md](rp2-atomic-section-sev.md)'s
 `rp2-atomic-nowait`; the two together fix both spins, and both are in the
-fork's `v1.29.0-mpexec.2` release. The spinlock helpers
+fork's `v1.29.0-mpexec.3` release. The spinlock helpers
 must be `__force_inline`. Left as `static inline`, GCC emitted them once in
 flash, and every GC lock from a RAM function went out through a veneer: an
 allocating loop on core 1 ran 9 % slower on RP2040.

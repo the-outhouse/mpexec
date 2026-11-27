@@ -3,7 +3,7 @@
 **Status:** draft, not filed (2026-11-20), with a fix tested on RP2040 and
 RP2350 (the fork's `rp2-atomic-nowait` branch; RP2350 also needs
 `rp2350-e2-safe-spinlock` from [rp2350-poll-spin.md](rp2350-poll-spin.md),
-tested 2026-11-21; both are in the fork's `v1.29.0-mpexec.2` release). Reproduced on stock v1.29.0
+tested 2026-11-21; both are in the fork's `v1.29.0-mpexec.3` release). Reproduced on stock v1.29.0
 (micropython.org's W5500-EVB-Pico image, and v1.29.0 built in TOE mode) and
 WIZnet's v1.29 builds. To file at
 <https://github.com/micropython/micropython/issues>, beside

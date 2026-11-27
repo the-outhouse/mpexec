@@ -229,7 +229,7 @@ echo clients flat out ([esp32-long-soak.md](esp32-long-soak.md#runs)):
 Limits that go with it:
 - **You have to build your own firmware, or flash the fork's release.** The
   `esp32-mpexec-parallel` branch is on v1.29.0 only (`firmware/esp32/build.sh`
-  builds it; images are on the fork's `v1.29.0-mpexec.2` release), and each
+  builds it; images are on the fork's `v1.29.0-mpexec.3` release), and each
   MicroPython release needs a rebase. Its `gc_alloc()` fix is also fixed
   upstream (micropython#19918, merged 2026-11-18), so drop that commit when
   rebasing onto v1.30.0

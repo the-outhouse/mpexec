@@ -1,8 +1,9 @@
 # D1 mini's CP2102 link replays data under mpremote
 
-**Status:** DONE 2026-11-27 for mpexec's tools: `run_adhoc` runs mpremote
-through `tests/mpremote_drain.py` (0 hangs in 20 rounds, against 8 without).
-Still open: whether the CP2102 or the `cp210x` driver is at fault, and an
+**Status:** DONE 2026-11-27. `run_adhoc` runs mpremote through
+`tests/mpremote_drain.py` (0 hangs in 20 rounds, against 8 without), and
+from `v1.29.0-mpexec.3` the classic ESP32 banner is 126 bytes, so plain
+mpremote gets through too (0 hangs in 40 rounds). Still open: whether the CP2102 or the `cp210x` driver is at fault, and an
 upstream report. Not a firmware bug: the CP2102 USB-serial link (or
 Linux's `cp210x` driver) replays data when **more than 130 bytes arrive
 while the port is closed**.
@@ -50,7 +51,7 @@ banner's length:
 | stock v1.29.0 | 109 bytes | 0 hangs |
 | `v1.29.0-mpexec.1` (`fb3c5ba0ca on ...`) | 129 bytes + the bytes around it | 7 / 10 |
 | `v1.29.0-mpexec.2` | 135 bytes | 3–11 |
-| `.3` (stock board name, `, mpexec` after the MCU) | 126 bytes | not yet run |
+| `v1.29.0-mpexec.3` (stock board name, `, mpexec` after the MCU) | 126 bytes | 0 (thread), 0 (`--no-thread`) |
 
 Where the bytes come from (`shared/runtime/pyexec.c`, after Ctrl-B):
 `MicroPython <git describe> on <date>; <board> with <mcu>`, then the help
@@ -87,6 +88,10 @@ replay. Arriving on a closed one, it would start a new replay.
 | plain mpremote | 8 hangs |
 | `--drain` (through `mpremote_drain.py`) | 0 hangs |
 
+On `v1.29.0-mpexec.3` plain mpremote gets 0 hangs in 20 rounds, both with
+and without the thread, and `probe-caps` reads `threading='parallel'`,
+`firmware='mpexec'` with `parallel-check` unchanged (1.38× / 1.71×).
+
 `probe-caps` plus `parallel-check` through `run_adhoc`, 5 rounds: all clean,
 with no resets after the first (which cleared an earlier run's replay).
 
@@ -94,7 +99,7 @@ Not covered: host drivers that call `mpremote` themselves
 (`long-soak-host.py`, `rp2-core1-hazards-host.py` and the others) and plain
 `mpremote` on the command line. On a CP2102 board those still hit it, and
 the next `run_adhoc` call clears it. From `.3` the banner on a release tag
-is under 130 bytes, so plain mpremote should get through, but anything else
+is under 130 bytes, so plain mpremote gets through, but anything else
 printed while the port is closed sets it off too, and so does a local
 build's banner.
 
@@ -106,6 +111,3 @@ build's banner.
    `docs/issues/cp210x-closed-port-replay.md`.
 2. If a host driver is needed on the D1 mini, have it run mpremote through
    `mpremote_drain.py` too.
-3. Flash `.3` on the D1 mini and run `repl-hang` with plain mpremote (expect
-   0 hangs), plus `probe-caps` (`threading='parallel'`,
-   `firmware='mpexec'`) and `parallel-check`.

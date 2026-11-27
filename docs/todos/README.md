@@ -41,15 +41,14 @@ here and lives in its own todos, e.g. its `docs/todos/mpexec-integration.md`.
 - [esp32-gc-lock.md](esp32-gc-lock.md) — DONE 2026-11-15: the no-GIL
   firmware's GC lock is now a spinning CAS lock like rp2's, replacing a
   FreeRTOS recursive mutex. Allocation dropped from 2–3× stock to ~1.1×.
-- [esp32-repl-hang.md](esp32-repl-hang.md) — DONE 2026-11-27 for mpexec's
-  tools. The D1 mini's CP2102 link (or Linux's `cp210x`) replays data at
+- [esp32-repl-hang.md](esp32-repl-hang.md) — DONE 2026-11-27. The D1 mini's CP2102 link (or Linux's `cp210x`) replays data at
   ~600 KB/s when more than 130 bytes arrive while the port is closed, and
   mpexec's longer friendly banner (135 bytes, stock 109) arrives just after
   mpremote closes it. Not a firmware bug. `run_adhoc` now drains the port
   before closing (`tests/mpremote_drain.py`), and from `.3` the esp32
   builds keep the stock board name with `, mpexec` after the MCU, as rp2
-  does (126 bytes). Still open: chip or driver, an upstream report, and a
-  `.3` run on the D1 mini.
+  does (126 bytes: 0 hangs with plain mpremote on the D1 mini). Still
+  open: chip or driver, and an upstream report.
 - [tooling.md](tooling.md) — DONE 2026-11-26: stale-file pruning is in
   `tests/run_adhoc.py`, which syncs `/lib/mpexec` by sha256 and clears old
   script copies before each on-device test. `--mpy` and freezing aren't

@@ -60,7 +60,7 @@ is the dev/test host. Pure Python, no build step.
   cherry-picked). Both build scripts source `firmware/fork-checkout.sh` and
   build `REF` (a fork branch, commit, or upstream/WIZnet tag; `FORK=` points
   at a local clone to build an unpushed branch). Built images are attached
-  to the fork's releases (`v1.29.0-mpexec.2`, `v1.29.0-wiznet-mpexec.2`).
+  to the fork's releases (`v1.29.0-mpexec.3`, `v1.29.0-wiznet-mpexec.2`).
 - `firmware/esp32/` — podman build script for the experimental
   no-GIL "mpexec parallel" firmware (`_thread` on core 0), one `MPEXEC` variant
   per dual-core board (ESP32-P4, classic ESP32). `stock/` holds the stock

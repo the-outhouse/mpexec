@@ -9,7 +9,7 @@ which chips it's for, is `docs/boards/second-core.md`. This file is the
 reference for what the firmware changes.
 
 Prebuilt images for both boards are attached to the fork's
-[`v1.29.0-mpexec.2`](https://github.com/the-outhouse/micropython/releases/tag/v1.29.0-mpexec.2) release.
+[`v1.29.0-mpexec.3`](https://github.com/the-outhouse/micropython/releases/tag/v1.29.0-mpexec.3) release.
 
 The change is to MicroPython's `esp32` port, which covers every chip.
 Each board gets an `MPEXEC` variant. There are two so far: the ESP32-P4

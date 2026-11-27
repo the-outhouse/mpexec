@@ -48,7 +48,7 @@ The full list, and why each change is there, is in
 ## Build and flash a supported board
 
 Prebuilt images for the ESP32-P4 (`PRE_REV3`) and the classic ESP32 are
-attached to the fork's [`v1.29.0-mpexec.2`](https://github.com/the-outhouse/micropython/releases/tag/v1.29.0-mpexec.2) release; flash
+attached to the fork's [`v1.29.0-mpexec.3`](https://github.com/the-outhouse/micropython/releases/tag/v1.29.0-mpexec.3) release; flash
 one as below in place of the built file. To build, you need podman (or
 `RUNTIME=docker`). The first build takes about 10 minutes.
 
