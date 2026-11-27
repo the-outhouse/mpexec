@@ -33,7 +33,8 @@ is the dev/test host. Pure Python, no build step.
   (keep it current when adding one) (`probe-caps.py`, `gc-stall.py`, `gc-tuning.py`, `parallel-check.py`,
   `gc-soak.py`, `alloc-cost.py`, `gc-race.py`, `grow-race.py`), `rp2-core1-hazards.py`
   plus `rp2-core1-hazards-host.py` (what a core-1 job can and can't do, Ctrl-C
-  and soft resets mid-job), `scheduling-check.py` (cancel, `max_jobs`, urgent
+  and soft resets mid-job), `repl-hang.py` plus `repl-hang-host.py` (the classic ESP32 mpexec build
+  hanging under `mpremote`), `scheduling-check.py` (cancel, `max_jobs`, urgent
   jobs and stats on the real worker, cancels racing core 1), plus the long soak:
   `long-soak.py` runs on the board and `long-soak-host.py` drives it from the
   host (`--profile common` for the same load on every board); `sensor-node.py`
@@ -51,9 +52,7 @@ is the dev/test host. Pure Python, no build step.
   [the-outhouse/micropython](https://github.com/the-outhouse/micropython),
   one branch per fix: `rp2-atomic-nowait` (the fix in
   `docs/issues/rp2-atomic-section-sev.md`), `rp2350-e2-safe-spinlock` on top
-  of it (`docs/issues/rp2350-poll-spin.md`), `rp2-mpexec-marker` (`, mpexec`
-  after the MCU name in `os.uname().machine`, for `caps.firmware`; not for
-  upstream), `esp32-mpexec-parallel` and
+  of it (`docs/issues/rp2350-poll-spin.md`), `esp32-mpexec-parallel` and
   `wiznet-toe-sockets` (on WIZnet's v1.29.0-WIZnet-timeout,
   `docs/issues/wiznet-toe-sockets.md`). Boards run the integration branches:
   `mpexec-v1.29` (v1.29.0 + the rp2 and esp32 branches) and
@@ -61,7 +60,7 @@ is the dev/test host. Pure Python, no build step.
   cherry-picked). Both build scripts source `firmware/fork-checkout.sh` and
   build `REF` (a fork branch, commit, or upstream/WIZnet tag; `FORK=` points
   at a local clone to build an unpushed branch). Built images are attached
-  to the fork's releases (`v1.29.0-mpexec.1`, `v1.29.0-wiznet-mpexec.1`).
+  to the fork's releases (`v1.29.0-mpexec.2`, `v1.29.0-wiznet-mpexec.2`).
 - `firmware/esp32/` — podman build script for the experimental
   no-GIL "mpexec parallel" firmware (`_thread` on core 0), one `MPEXEC` variant
   per dual-core board (ESP32-P4, classic ESP32). `stock/` holds the stock
@@ -102,7 +101,7 @@ is the dev/test host. Pure Python, no build step.
   `firmware/esp32/`. Stock esp32 keeps threads on the loop's core, so a
   GIL-off build without the marker reads as `timesliced`. `firmware` is
   `mpexec` when `machine` has the marker (esp32's board name, rp2's
-  `, mpexec` after the MCU name from the fork's `rp2-mpexec-marker`),
+  `, mpexec` after the MCU name, committed on both integration branches),
   otherwise `stock` for a release tag or nightly in `os.uname().version`
   and `custom` for any other `git describe` (`-dirty`, a bare hash).
   Verified on a Pico 2 W (1.28), a Pico RP2040 (1.27) and an Olimex

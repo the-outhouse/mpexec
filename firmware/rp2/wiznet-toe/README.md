@@ -10,7 +10,7 @@ The fix is the `wiznet-toe-sockets` branch of
 [the-outhouse/micropython](https://github.com/the-outhouse/micropython), in
 `extmod/network_wiznet6k.c`. Images for the W6100-EVB-Pico2 and
 W5500-EVB-Pico, with the rp2 fixes too, are attached to the fork's
-[`v1.29.0-wiznet-mpexec.1`](https://github.com/the-outhouse/micropython/releases/tag/v1.29.0-wiznet-mpexec.1) release.
+[`v1.29.0-wiznet-mpexec.2`](https://github.com/the-outhouse/micropython/releases/tag/v1.29.0-wiznet-mpexec.2) release.
 
 **Status:** tested on the W6100-EVB-Pico2 (2026-11-19, including a 10 h
 soak) and the W5500-EVB-Pico-PoE (2026-11-20), not yet offered to

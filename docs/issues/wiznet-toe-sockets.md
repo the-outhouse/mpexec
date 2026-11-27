@@ -3,7 +3,7 @@
 **Status:** draft, not filed (2026-11-19), with a fix (the fork's
 `wiznet-toe-sockets` branch) tested on the W6100-EVB-Pico2 and the
 W5500-EVB-Pico-PoE (2026-11-20). Images for both boards, with the rp2 fixes
-too, are in the fork's `v1.29.0-wiznet-mpexec.1` release. Found on WIZnet's
+too, are in the fork's `v1.29.0-wiznet-mpexec.2` release. Found on WIZnet's
 v1.29.0-WIZnet-timeout TOE build for the W6100-EVB-Pico2
 (`TOE-W6100_EVB_PICO2-v1.29.0-preview.uf2`, sha256 `4694d10d…a9c42b`,
 source `fix-wiznet-timeout` @ `7395f7408`). To file at
