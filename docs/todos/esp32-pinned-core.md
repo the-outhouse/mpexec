@@ -74,8 +74,9 @@ loop on core 1, truly parallel.
 
 `caps.py` sees `sys.implementation._thread == "unsafe"` and `cores == 2`. It
 would say the same for a GIL-off build that *didn't* repin the thread, so
-since 2026-11-18 it also needs the firmware's marker: `mpexec parallel` in the
-board name (`os.uname().machine`), giving `Capabilities.pinned`. Without the
+it also needs the firmware's marker: `, mpexec` after the MCU name in
+`os.uname().machine` (`mpexec parallel` in the board name up to `.2`),
+giving `Capabilities.pinned`. Without the
 marker, a GIL-off esp32 build reports **timesliced**, because its threads
 share the loop's core. Checked on the Olimex P4: the parallel build reports
 `pinned=True, threading='parallel'`, and the stock machine string has no
@@ -199,7 +200,7 @@ Still to do:
 
 - ~~The real soak on the spin-lock build.~~ DONE 2026-11-18, see below and
   [esp32-long-soak.md](esp32-long-soak.md).
-- ~~The `caps.py` marker.~~ DONE 2026-11-18: the `mpexec parallel` board
+- ~~The `caps.py` marker.~~ DONE 2026-11-18: `, mpexec` after the MCU
   name, see [mpexec side](#mpexec-side).
 
 ## Decision (2026-11-18)

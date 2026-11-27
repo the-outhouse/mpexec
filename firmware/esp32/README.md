@@ -100,12 +100,19 @@ All of it is opt-in. A build without the new variant behaves exactly as stock.
   stop_sum_us), …)`, core 0 first. `long-soak.py` reports it each minute.
 - `boards/ESP32_GENERIC_P4/mpconfigvariant_PRE_REV3_MPEXEC.cmake`: the
   variant. It is pre-rev3 silicon (the Olimex ESP32-P4-DevKit is v1.3) with
-  `MICROPY_PY_THREAD_GIL=0` and `MP_THREAD_COREID=0`. Its board name includes
-  `mpexec parallel`, so `os.uname().machine` shows which build is on the
-  board. That name is the marker `caps.py` checks to report `parallel`. A
-  rev-3 variant would be the same file with `sdkconfig.p4_pre_rev3` left out.
+  `MICROPY_PY_THREAD_GIL=0` and `MP_THREAD_COREID=0`. It keeps
+  `PRE_REV3`'s board name and appends `, mpexec` to the MCU name, as rp2
+  does, so `os.uname().machine` is stock plus the marker: `Generic ESP32P4
+  with pre revision 3 chip with ESP32-P4, mpexec`. That marker is what
+  `caps.py` checks to report `parallel`. A rev-3 variant would be the same
+  file with `sdkconfig.p4_pre_rev3` left out.
 - `boards/ESP32_GENERIC/mpconfigvariant_MPEXEC.cmake`: the same for the
-  classic ESP32, with board name `Generic ESP32 module, mpexec parallel`.
+  classic ESP32: `Generic ESP32 module with ESP32, mpexec`. Keeping the stock
+  board name holds the friendly banner at 126 bytes on a release tag, under
+  the 130 that set off the D1 mini's CP2102 replay
+  ([esp32-repl-hang.md](../../docs/todos/esp32-repl-hang.md)). Builds up
+  to `v1.29.0-mpexec.2` put `mpexec parallel` in the board name instead;
+  `caps.py` still recognises them.
 
 The IDLE-task watchdog is not a problem: stock `sdkconfig.base` already sets
 `CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0=n`.

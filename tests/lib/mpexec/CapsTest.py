@@ -87,6 +87,8 @@ class FirmwareTest(unittest.TestCase):
         self.assertEqual(MPEXEC, self.firmware(
             "Generic ESP32P4 with pre revision 3 chip, mpexec parallel with ESP32-P4",
             "v1.29.0-dirty on 2026-11-16"))
+        self.assertEqual(MPEXEC, self.firmware(
+            "Generic ESP32 module with ESP32, mpexec", "v1.29.0-mpexec.3 on 2026-11-28"))
 
     def test_none_on_cpython(self):
         self.assertIsNone(probe().firmware)
@@ -111,6 +113,12 @@ class Esp32CoresTest(unittest.TestCase):
         self.assertEqual(2, _esp32_cores(
             "Generic ESP32P4 with pre revision 3 chip with ESP32-P4"))
 
+    def test_mpexec_marker_after_mcu(self):
+        self.assertEqual(2, _esp32_cores("Generic ESP32 module with ESP32, mpexec"))
+        self.assertEqual(2, _esp32_cores(
+            "Generic ESP32P4 with pre revision 3 chip with ESP32-P4, mpexec"))
+        self.assertEqual(1, _esp32_cores("ESP32C3 module with ESP32C3, mpexec"))
+
     def test_no_with_falls_back_to_whole_string(self):
         self.assertEqual(1, _esp32_cores("ESP32S2"))
         self.assertEqual(2, _esp32_cores("ESP32S3"))
@@ -123,10 +131,18 @@ class Esp32PinnedTest(unittest.TestCase):
         self.assertFalse(_esp32_pinned(
             "Generic ESP32P4 with pre revision 3 chip with ESP32-P4"))
 
-    def test_mpexec_parallel_p4_is_pinned(self):
-        # firmware/esp32 build on the same board.
+    def test_stock_classic_esp32_is_not_pinned(self):
+        self.assertFalse(_esp32_pinned("Generic ESP32 module with ESP32"))
+
+    def test_mpexec_builds_are_pinned(self):
+        # firmware/esp32 builds: the marker after the MCU name (.3 on), and
+        # the older "mpexec parallel" board names (.1, .2).
+        self.assertTrue(_esp32_pinned("Generic ESP32 module with ESP32, mpexec"))
+        self.assertTrue(_esp32_pinned(
+            "Generic ESP32P4 with pre revision 3 chip with ESP32-P4, mpexec"))
         self.assertTrue(_esp32_pinned(
             "Generic ESP32P4 with pre revision 3 chip, mpexec parallel with ESP32-P4"))
+        self.assertTrue(_esp32_pinned("Generic ESP32 module, mpexec parallel with ESP32"))
 
 
 if __name__ == "__main__":

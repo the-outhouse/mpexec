@@ -37,9 +37,10 @@ build without one of its variants behaves exactly as stock.
    stack first.
 4. **Fixes a heap-growth race**, and a soft reset that panicked with the
    worker running.
-5. **Names the board `... mpexec parallel`.** `caps.py` reads that marker from
-   `os.uname().machine`. Without it, a no-GIL esp32 build still reads as
-   `timesliced`.
+5. **Marks the build `, mpexec` after the MCU name**, as rp2 does
+   (`Generic ESP32 module with ESP32, mpexec`). `caps.py` reads that marker
+   from `os.uname().machine`. Without it, a no-GIL esp32 build still reads
+   as `timesliced`.
 
 The full list, and why each change is there, is in
 `firmware/esp32/README.md`.
@@ -76,17 +77,20 @@ variant, `ports/esp32/boards/ESP32_GENERIC/mpconfigvariant_MPEXEC.cmake`:
 
 ```cmake
 list(APPEND MICROPY_DEF_BOARD
-    MICROPY_HW_BOARD_NAME="Generic ESP32 module, mpexec parallel"
+    MICROPY_HW_MCU_NAME="ESP32, mpexec"
     MICROPY_PY_THREAD_GIL=0
     MP_THREAD_COREID=0
 )
 ```
 
 Put it in the board's directory, for example
-`boards/ESP32_GENERIC_S3/mpconfigvariant_MPEXEC.cmake`, with its own board
-name. **Keep `mpexec parallel` in the name**, or `caps.py` won't trust the
-build. If the board already has variants, start from one, as the P4's
-`PRE_REV3_MPEXEC` starts from `PRE_REV3`. Then:
+`boards/ESP32_GENERIC_S3/mpconfigvariant_MPEXEC.cmake`, with the board's own
+MCU name (from its `mpconfigboard.h`) followed by `, mpexec`. **Keep the
+`, mpexec` marker**, or `caps.py` won't trust the build. Leave the board name
+stock: a longer banner can set off a CP2102 board's replay
+([../todos/esp32-repl-hang.md](../todos/esp32-repl-hang.md)). If the board
+already has variants, start from one, as the P4's `PRE_REV3_MPEXEC` starts
+from `PRE_REV3` and keeps its board name. Then:
 
 1. Make the change on the `esp32-mpexec-parallel` branch in a clone of the
    fork, and commit it. Commit only source files: the new variant file and
@@ -107,7 +111,7 @@ are covered.
 
 The Outhouse Framework's freeze tool builds its own firmware. For a
 second-core board it has to start from the fork's `mpexec-v1.29`, and it must keep
-`mpexec parallel` in `MICROPY_HW_BOARD_NAME`. mpexec itself doesn't need
+the `, mpexec` marker in `MICROPY_HW_MCU_NAME`. mpexec itself doesn't need
 freezing ([../todos/tooling.md](../todos/tooling.md)).
 
 ## Rules for jobs on these builds

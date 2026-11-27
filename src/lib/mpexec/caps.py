@@ -30,12 +30,12 @@ MPEXEC = "mpexec"
 # esp32 variants with a single CPU core (os.uname().machine names the chip).
 _SINGLE_CORE_ESP32 = ("ESP32S2", "ESP32C2", "ESP32C3", "ESP32C5", "ESP32C6", "ESP32H2")
 
-# Board-name marker of the mpexec esp32 firmware (firmware/esp32/), which pins
-# _thread threads to core 0 while the loop stays on core 1.
-ESP32_PINNED_MARKER = "mpexec parallel"
-
-# Every mpexec firmware build has this in os.uname().machine: esp32's
-# "mpexec parallel" board name, rp2's ", mpexec" after the MCU name.
+# Every mpexec firmware build ends os.uname().machine with ", mpexec" after
+# the MCU name, so it reads as stock plus the marker ("Raspberry Pi Pico 2 W
+# with RP2350, mpexec", "Generic ESP32 module with ESP32, mpexec"). On esp32
+# it also means _thread threads are pinned to core 0 while the loop stays on
+# core 1 (firmware/esp32/). Older esp32 builds put "mpexec parallel" in the
+# board name instead, which still matches.
 MPEXEC_MARKER = "mpexec"
 
 
@@ -146,8 +146,9 @@ def _esp32_cores(machine):
     """Core count from esp32's ``os.uname().machine``, "<board> with <mcu>".
 
     Only the MCU after the last " with " counts: the board name can mention
-    a coprocessor, e.g. a P4 board whose WiFi is an external ESP32-C6."""
-    mcu = machine.rsplit(" with ", 1)[-1].upper().replace("-", "")
+    a coprocessor, e.g. a P4 board whose WiFi is an external ESP32-C6, and
+    mpexec's marker after it (", mpexec") is dropped."""
+    mcu = machine.rsplit(" with ", 1)[-1].split(",", 1)[0].upper().replace("-", "")
     for chip in _SINGLE_CORE_ESP32:
         if chip in mcu:
             return 1
@@ -166,8 +167,8 @@ def _esp32_pinned(machine):
 
     Stock firmware pins them to the loop's core (MP_TASK_COREID). Without the
     GIL there they only timeslice with the loop, so a GIL-off build needs the
-    mpexec-parallel patch's marker in its board name to count as parallel."""
-    return ESP32_PINNED_MARKER in machine
+    mpexec firmware's marker in machine to count as parallel."""
+    return MPEXEC_MARKER in machine
 
 
 def _machine():

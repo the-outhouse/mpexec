@@ -97,11 +97,12 @@ is the dev/test host. Pure Python, no build step.
   fallback; esp32 core count comes from the MCU part of `os.uname().machine`
   (`"<board> with <mcu>"`; a P4 board name can mention its C6 coprocessor).
   `pinned` (threads run off the loop's core) is always true except on esp32,
-  where it needs the `mpexec parallel` board-name marker from
-  `firmware/esp32/`. Stock esp32 keeps threads on the loop's core, so a
-  GIL-off build without the marker reads as `timesliced`. `firmware` is
-  `mpexec` when `machine` has the marker (esp32's board name, rp2's
-  `, mpexec` after the MCU name, committed on both integration branches),
+  where it needs the `mpexec` marker in `machine` from `firmware/esp32/`.
+  Stock esp32 keeps threads on the loop's core, so a GIL-off build without
+  the marker reads as `timesliced`. `firmware` is `mpexec` when `machine`
+  has the marker (`, mpexec` after the MCU name on rp2 and esp32, so
+  `machine` is stock plus the marker; esp32 builds up to `.2` had
+  `mpexec parallel` in the board name instead),
   otherwise `stock` for a release tag or nightly in `os.uname().version`
   and `custom` for any other `git describe` (`-dirty`, a bare hash).
   Verified on a Pico 2 W (1.28), a Pico RP2040 (1.27) and an Olimex

@@ -50,6 +50,17 @@ banner's length:
 | stock v1.29.0 | 109 bytes | 0 hangs |
 | `v1.29.0-mpexec.1` (`fb3c5ba0ca on ...`) | 129 bytes + the bytes around it | 7 / 10 |
 | `v1.29.0-mpexec.2` | 135 bytes | 3–11 |
+| `.3` (stock board name, `, mpexec` after the MCU) | 126 bytes | not yet run |
+
+Where the bytes come from (`shared/runtime/pyexec.c`, after Ctrl-B):
+`MicroPython <git describe> on <date>; <board> with <mcu>`, then the help
+line and `>>> `. Against stock, `.2` added 9 bytes in the tag
+(`v1.29.0-mpexec.2`) and 17 in the board name (`Generic ESP32 module,
+mpexec parallel`). From `.3` the esp32 builds mark themselves the way rp2
+does: the stock board name, with `, mpexec` after the MCU name
+(`Generic ESP32 module with ESP32, mpexec`), 8 bytes. The tag stays: it
+names the release. A local build's longer `git describe` (`-dirty`,
+`-12-gHASH`) still goes over 130, as it would on stock.
 
 The P4 is unaffected: its console is the chip's own USB-JTAG (`cdc_acm`), with
 no CP2102. rp2 boards use native USB too.
@@ -82,9 +93,10 @@ with no resets after the first (which cleared an earlier run's replay).
 Not covered: host drivers that call `mpremote` themselves
 (`long-soak-host.py`, `rp2-core1-hazards-host.py` and the others) and plain
 `mpremote` on the command line. On a CP2102 board those still hit it, and
-the next `run_adhoc` call clears it. A shorter banner on the classic ESP32
-build (under 130 bytes) would only move the problem: anything else printed
-while the port is closed sets it off too.
+the next `run_adhoc` call clears it. From `.3` the banner on a release tag
+is under 130 bytes, so plain mpremote should get through, but anything else
+printed while the port is closed sets it off too, and so does a local
+build's banner.
 
 ## Next steps
 
@@ -94,3 +106,6 @@ while the port is closed sets it off too.
    `docs/issues/cp210x-closed-port-replay.md`.
 2. If a host driver is needed on the D1 mini, have it run mpremote through
    `mpremote_drain.py` too.
+3. Flash `.3` on the D1 mini and run `repl-hang` with plain mpremote (expect
+   0 hangs), plus `probe-caps` (`threading='parallel'`,
+   `firmware='mpexec'`) and `parallel-check`.
