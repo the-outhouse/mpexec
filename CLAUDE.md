@@ -33,8 +33,8 @@ is the dev/test host. Pure Python, no build step.
   (keep it current when adding one) (`probe-caps.py`, `gc-stall.py`, `gc-tuning.py`, `parallel-check.py`,
   `gc-soak.py`, `alloc-cost.py`, `gc-race.py`, `grow-race.py`), `rp2-core1-hazards.py`
   plus `rp2-core1-hazards-host.py` (what a core-1 job can and can't do, Ctrl-C
-  and soft resets mid-job), `repl-hang.py` plus `repl-hang-host.py` (the classic ESP32 mpexec build
-  hanging under `mpremote`), `scheduling-check.py` (cancel, `max_jobs`, urgent
+  and soft resets mid-job), `repl-hang.py` plus `repl-hang-host.py` (the D1 mini's serial link replaying
+  data under `mpremote` with the classic ESP32 mpexec build), `scheduling-check.py` (cancel, `max_jobs`, urgent
   jobs and stats on the real worker, cancels racing core 1), plus the long soak:
   `long-soak.py` runs on the board and `long-soak-host.py` drives it from the
   host (`--profile common` for the same load on every board); `sensor-node.py`
@@ -181,6 +181,12 @@ needs (plain `mpremote run`, `main(*ARGS)`, its `-host.py` driver with
 script with a `main()` must not call it at import (guard it with
 `if __name__ == "__main__":`). Its helpers are unit tested in
 `tests/RunAdhocTest.py`.
+
+`run_adhoc` runs mpremote through `tests/mpremote_drain.py`, which reads the
+port until the board is quiet before closing it. On the D1 mini's CP2102,
+more than 130 bytes arriving at a closed port (the mpexec build's banner
+after mpremote's final Ctrl-B) make the link replay old data on the next
+open (`docs/todos/esp32-repl-hang.md`).
 
 Host-side scripts take their arguments with click (in `requirements.in`), not
 argparse. `run_adhoc` treats a `-host.py` with a `click.option("-d", ...)`

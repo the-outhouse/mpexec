@@ -30,6 +30,15 @@ Then the test runs, chosen by what the script is:
 
 ``--log`` also writes the output to ``tests/ad-hoc/soak-logs/`` (gitignored),
 named with the time, the test and the board.
+
+mpremote runs through ``tests/mpremote_drain.py``, which reads the port
+until the board is quiet before closing it. On a CP2102 (the D1 mini), more
+than 130 bytes arriving while the port is closed, such as the banner the
+board prints after mpremote's final Ctrl-B, make the link replay old data
+after the next open (docs/todos/esp32-repl-hang.md). On a CP210x port, each
+call is also preceded by a check for a replay left by something else (plain
+mpremote, a host driver). If there is one, the board is hard-reset through
+RTS, with the port held open through the boot, which clears it.
 """
 import ast
 import hashlib
@@ -42,6 +51,8 @@ import threading
 import time
 
 import click
+import serial
+from serial.tools import list_ports
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ADHOC = os.path.join(ROOT, "tests", "ad-hoc")
@@ -52,6 +63,11 @@ DEMO_MAIN = os.path.join(ROOT, "src", "main.py")
 SKIP_DIRS = {"__pycache__"}
 SKIP_EXT = (".md", ".pyc")
 IP_WAIT_S = 60
+CP210X_VID = 0x10C4
+REPLAY_PROBE_S = 0.2
+REPLAY_BYTES = 4096    # 115200 baud carries ~2.3 KB in REPLAY_PROBE_S; a replay ~120 KB
+BOOT_S = 4
+MPREMOTE = [sys.executable, os.path.join(ROOT, "tests", "mpremote_drain.py")]
 BOARD_GRACE_S = 3      # board output still wanted after the host finishes
 
 HOST, NETWORK, MAIN, PLAIN = "host", "network", "main", "plain"
@@ -223,8 +239,51 @@ class Output:
                 self.f.flush()
 
 
+def is_replay(nbytes, secs):
+    """More bytes than the UART could have carried: the link is replaying."""
+    return nbytes > REPLAY_BYTES * secs / REPLAY_PROBE_S
+
+
+_cp210x = {}
+
+
+def is_cp210x(port):
+    if port not in _cp210x:
+        dev = os.path.realpath(port)
+        _cp210x[port] = any(p.vid == CP210X_VID and os.path.realpath(p.device) == dev
+                            for p in list_ports.comports())
+    return _cp210x[port]
+
+
+def clear_replay(port):
+    """On a CP210x port, hard-reset the board if the link is replaying."""
+    if not is_cp210x(port):
+        return
+    for _ in range(2):
+        with serial.Serial(port, 115200, timeout=0.05) as s:   # opening doesn't reset
+            t0 = time.time()
+            n = 0
+            while time.time() - t0 < REPLAY_PROBE_S:
+                n += len(s.read(65536))
+            if not is_replay(n, time.time() - t0):
+                return
+            print("(%s replaying old data, %d bytes in %.1f s: hard reset)"
+                  % (port, n, time.time() - t0), file=sys.stderr, flush=True)
+            s.dtr = False
+            s.rts = True       # EN low on esptool's auto-reset circuit
+            time.sleep(0.2)
+            s.rts = False
+            # Read the boot output with the port open: arriving while closed,
+            # it would set off a new replay.
+            t0 = time.time()
+            while time.time() - t0 < BOOT_S:
+                s.read(65536)
+            s.dtr = s.rts = True   # as pyserial opened it, so closing can't reset
+
+
 def mpremote(port, *args, check=True, timeout=120):
-    r = subprocess.run(["mpremote", "connect", port, *args], capture_output=True,
+    clear_replay(port)
+    r = subprocess.run([*MPREMOTE, "connect", port, *args], capture_output=True,
                        text=True, timeout=timeout)
     if check and r.returncode:
         sys.exit("mpremote %s failed:\n%s%s" % (" ".join(args[:2]), r.stdout, r.stderr))
@@ -277,7 +336,8 @@ def stream(cmd, out, prefix=""):
 
 
 def run_network(port, name, args, out):
-    board = subprocess.Popen(["mpremote", "connect", port, "run", os.path.join(ADHOC, name + ".py")],
+    clear_replay(port)
+    board = subprocess.Popen([*MPREMOTE, "connect", port, "run", os.path.join(ADHOC, name + ".py")],
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
     ip = []
     got_ip = threading.Event()
@@ -311,16 +371,19 @@ def run(port, name, args, out):
     mode = mode_of(name)
     path = os.path.join(ADHOC, name + ".py")
     if mode == HOST:
+        clear_replay(port)
         return stream([sys.executable, os.path.join(ADHOC, name + "-host.py"), "-d", port, *args], out)
     if mode == NETWORK:
         return run_network(port, name, args, out)
     if mode == MAIN:
         module = module_name(name)
         mpremote(port, "fs", "cp", path, ":%s.py" % module)
-        return stream(["mpremote", "connect", port, "exec", main_call(module, args)], out)
+        clear_replay(port)
+        return stream([*MPREMOTE, "connect", port, "exec", main_call(module, args)], out)
     if args:
         sys.exit("%s.py has no main(), so it takes no arguments" % name)
-    return stream(["mpremote", "connect", port, "run", path], out)
+    clear_replay(port)
+    return stream([*MPREMOTE, "connect", port, "run", path], out)
 
 
 @click.command(help=__doc__.splitlines()[0],

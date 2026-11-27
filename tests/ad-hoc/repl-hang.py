@@ -3,11 +3,12 @@
     python tests/run_adhoc.py -d PORT --no-sync repl-hang [--rounds 20] [--no-thread]
 
 ``--no-sync`` because the script doesn't use mpexec, and the sync itself
-can find the board already hung before the host's first reset.
+can find the link already stuck before the host's first reset.
 
 The host runs ``main()`` in one ``mpremote exec`` and checks that the board
-still answers the next one. On the classic ESP32 ``mpexec parallel`` build
-the board often stops answering, with or without a thread
+still answers the next one. With the classic ESP32 ``mpexec parallel`` build
+the D1 mini's CP2102 link often gets stuck replaying the board's last output,
+with or without a thread, so mpremote times out
 (docs/todos/esp32-repl-hang.md). ``main(True)`` does the job on a thread and
 waits for the result. ``main(False)`` does it on the main thread.
 """

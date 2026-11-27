@@ -1,71 +1,96 @@
-# Classic ESP32 mpexec build stops answering mpremote
+# D1 mini's CP2102 link replays data under mpremote
 
-**Status:** OPEN (found 2026-11-27). Not diagnosed. Classic ESP32 `MPEXEC`
-variant only, `v1.29.0-mpexec.1` and `.2`.
-**Board:** D1 mini (ESP32-D0WD-V3, CP2102 USB-serial)
-**Relates to:** [esp32-pinned-core.md](esp32-pinned-core.md),
-[../boards/second-core.md](../boards/second-core.md),
+**Status:** DONE 2026-11-27 for mpexec's tools: `run_adhoc` runs mpremote
+through `tests/mpremote_drain.py` (0 hangs in 20 rounds, against 8 without).
+Still open: whether the CP2102 or the `cp210x` driver is at fault, and an
+upstream report. Not a firmware bug: the CP2102 USB-serial link (or
+Linux's `cp210x` driver) replays data when **more than 130 bytes arrive
+while the port is closed**.
+mpremote closes the port right after its final Ctrl-B, and the friendly
+banner the board prints back is 109 bytes on stock but 129 (`.1`) or 135
+(`.2`) on the classic ESP32 `MPEXEC` builds, so these builds cross the line.
+**Board:** D1 mini (ESP32-D0WD-V3, CP2102 `10c4:ea60`), Linux 7.3.3 (Fedora 44)
+**Relates to:** [../boards/second-core.md](../boards/second-core.md),
 `tests/ad-hoc/repl-hang.py` + `repl-hang-host.py`
 
 ## What happens
 
-On the classic ESP32 `mpexec parallel` build, a run of short `mpremote exec`
-commands leaves the board hung every few commands. Either the command itself
-or the next one times out. The hung board prints nothing and ignores Ctrl-C
-on the REPL UART. Only a hard reset (EN) brings it back, and it then boots
-normally. A thread isn't needed: the same job on the main thread hangs as
-often.
+Every few `mpremote exec` commands, mpremote times out with
+`could not enter raw repl`. As soon as the port opens, it delivers the tail
+of something the board sent earlier (`on.\r\n>>> `, `>RL-B to exit\r\n`) over
+and over at 540–870 KB/s, mixed in with whatever is real. mpremote can get
+through while the real bytes still stand out, but soon the replay swamps
+them.
 
-In practice, ad-hoc runs on the D1 mini fail at random. `run_adhoc`'s file
-sync, or the script after it, times out with `could not enter raw repl`.
-Long single runs (the 1 h soak, `parallel-check`) aren't affected once they
-start.
+- **The board is fine.** It answers input during the flood (`print(1+1)` gets
+  `2`), and `machine.WDT` panics (`repl-hang --wdt`) show both CPUs idle.
+- **The ESP32 isn't sending it.** The rate is ~50× what 115200 baud carries,
+  and it doesn't stop with the ESP32 held in reset (1.9 MB in 3 s).
+- **A reset clears it.** The boot output (~3 KB of new data) ends the loop.
+  The smaller replies don't.
 
-## Measured
+## The threshold
 
-`python tests/run_adhoc.py -d PORT --no-sync repl-hang [--no-thread]`. Each
-round is a job in one `mpremote exec`, then `print('ok')` in the next.
+The board prints N bytes 0.5 s after the host closes the port, the host
+reopens it 1 s later, then sends Ctrl-C:
 
-| Board, firmware | Job on a thread | Job on the main thread |
+| N bytes sent while closed | On reopen (1.5 s) | After Ctrl-C (1 s) |
 |---|---|---|
-| D1 mini, `v1.29.0-mpexec.2` | 3 / 20, 2 / 10 | 11 / 20, 7 / 20, 1 / 10 |
-| D1 mini, `v1.29.0-mpexec.1` | 7 / 10 | |
-| D1 mini, stock v1.29.0 | 0 / 20 | 0 / 20 |
-| ESP32-P4, `v1.29.0-mpexec.2` | 0 / 20, 0 / 10 | |
+| ≤ 130 | 0 (dropped, normal) | 12 (`\r\n>>> ` echo) |
+| 131 | ~62 KB | ~540 KB |
+| 136 | ~412 KB | ~540 KB |
+| 192 | ~1.3 MB | ~540 KB |
 
-The hang comes from the firmware, not the board or its CP2102 link, because
-stock firmware on the same board, cable and port never hung. The P4 is
-unaffected, but it differs in several ways at once: RISC-V rather than Xtensa
-(the safepoint code spills Xtensa register windows), no WiFi on core 0, and a
-USB-JTAG console rather than a UART.
+It's the same on stock v1.29.0 and on `v1.29.0-mpexec.2`, and on both of the
+laptop's root USB ports (no hub). The firmware only matters through the
+banner's length:
 
-## Suspects
+| Firmware | Friendly banner after Ctrl-B | `repl-hang`, 20 rounds |
+|---|---|---|
+| stock v1.29.0 | 109 bytes | 0 hangs |
+| `v1.29.0-mpexec.1` (`fb3c5ba0ca on ...`) | 129 bytes + the bytes around it | 7 / 10 |
+| `v1.29.0-mpexec.2` | 135 bytes | 3–11 |
 
-None of these are verified.
+The P4 is unaffected: its console is the chip's own USB-JTAG (`cdc_acm`), with
+no CP2102. rp2 boards use native USB too.
 
-- **Soft reset.** Each `mpremote exec` enters the raw REPL with a soft
-  reset, so every round runs `mp_thread_deinit()` and the heap teardown. The
-  branch changes both (the soft-reset panic fix, the stop-the-world state set
-  up in `mp_thread_init()`). Since no thread is needed, the GIL-off paths that
-  run on the main task alone are the place to look: `MP_THREAD_GIL_EXIT` and
-  `ENTER` as safe regions, and the GC pause hooks on every collection.
-- **A deadlock rather than a crash.** Silence without a panic message, and
-  Ctrl-C not working, suggest `mp_task` blocked in C on a lock (the GC lock,
-  `thread_mutex`, a `gc_sem`) rather than a fault. A fault would print a
-  backtrace and reboot.
-- **Xtensa only.** If the register spill or the `s0-s11` save in the safe
-  regions is wrong on Xtensa, the P4 would never see it.
+Not yet known: whether the CP2102 itself or the `cp210x` driver repeats the
+data. No matching report was found upstream. The closest are other `cp210x`
+reopen quirks (auto-RTS with auto-CTS, CP2102s that ignore event-insertion
+mode).
+
+## The fix
+
+`tests/mpremote_drain.py` runs mpremote with `SerialTransport.close()`
+patched to read the port until the board has been quiet for 50 ms (at most
+1 s) before closing it. The banner arrives while the port is still open, so
+nothing reaches the closed port. `tests/run_adhoc.py` runs every mpremote
+call through it. On a CP210x port, `run_adhoc` also checks for a replay left
+by something else (plain mpremote, a host driver) before each call. If it
+finds one, it hard-resets the board through RTS and holds the port open
+through the boot. The boot output arriving on an open port clears the
+replay. Arriving on a closed one, it would start a new replay.
+
+| D1 mini, `v1.29.0-mpexec.2` | `repl-hang`, 20 rounds |
+|---|---|
+| plain mpremote | 8 hangs |
+| `--drain` (through `mpremote_drain.py`) | 0 hangs |
+
+`probe-caps` plus `parallel-check` through `run_adhoc`, 5 rounds: all clean,
+with no resets after the first (which cleared an earlier run's replay).
+
+Not covered: host drivers that call `mpremote` themselves
+(`long-soak-host.py`, `rp2-core1-hazards-host.py` and the others) and plain
+`mpremote` on the command line. On a CP2102 board those still hit it, and
+the next `run_adhoc` call clears it. A shorter banner on the classic ESP32
+build (under 130 bytes) would only move the problem: anything else printed
+while the port is closed sets it off too.
 
 ## Next steps
 
-1. **Get a backtrace from the hung task.** Turn on the task watchdog for
-   `mp_task`'s core (`CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1`) in a test
-   build, so a stuck `mp_task` panics and prints where it's blocked.
-2. **Narrow the trigger.** Loop `mpremote soft-reset` alone, and plain
-   `exec` without the raw-REPL soft reset (`mpremote resume exec ...`), to see
-   whether soft reset is the trigger.
-3. **Split the variant.** Build the same branch with `MICROPY_PY_THREAD_GIL=1`
-   (pinning only), and with the GIL off but `MP_THREAD_COREID=1`, and run
-   `repl-hang` on each.
-4. Once fixed, add it to `esp32-mpexec-parallel`, rerun `repl-hang` on the
-   D1 mini and the P4, and note it in the next release.
+1. Run the threshold test from another machine or kernel to tell the chip
+   from the driver (it should become an ad-hoc script). If it's the driver,
+   report it to `linux-usb` with the threshold table, as
+   `docs/issues/cp210x-closed-port-replay.md`.
+2. If a host driver is needed on the D1 mini, have it run mpremote through
+   `mpremote_drain.py` too.

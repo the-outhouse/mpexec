@@ -110,6 +110,38 @@ class ModeTest(unittest.TestCase):
                          ra.slug("Raspberry Pi Pico 2 W with RP2350"))
 
 
+class ReplayTest(unittest.TestCase):
+
+    def test_uart_rate_is_not_a_replay(self):
+        # 115200 baud flat out for the probe, and a little over.
+        self.assertFalse(ra.is_replay(2304, 0.2))
+        self.assertFalse(ra.is_replay(4000, 0.2))
+
+    def test_replay_rates(self):
+        # Seen on the D1 mini's CP2102: ~540 KB/s, ~62 KB in 1.5 s at the threshold.
+        self.assertTrue(ra.is_replay(108000, 0.2))
+        self.assertTrue(ra.is_replay(62000, 1.5))
+
+    def test_scales_with_probe_length(self):
+        self.assertFalse(ra.is_replay(5000, 0.3))
+        self.assertTrue(ra.is_replay(5000, 0.2))
+
+    def test_only_cp210x_ports_are_probed(self):
+        with mock.patch.object(ra, "is_cp210x", return_value=False), \
+                mock.patch.object(ra.serial, "Serial") as ser:
+            ra.clear_replay("/dev/ttyACM0")
+        ser.assert_not_called()
+
+    def test_quiet_cp210x_port_is_left_alone(self):
+        port = mock.MagicMock()
+        port.__enter__.return_value.read.return_value = b""
+        with mock.patch.object(ra, "is_cp210x", return_value=True), \
+                mock.patch.object(ra.serial, "Serial", return_value=port), \
+                mock.patch.object(ra.time, "sleep") as sleep:
+            ra.clear_replay("/dev/ttyUSB0")
+        sleep.assert_not_called()      # no reset, no boot wait
+
+
 class CliTest(unittest.TestCase):
 
     def invoke(self, *argv):
