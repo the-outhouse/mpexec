@@ -145,7 +145,7 @@ pip install -r requirements.txt             # mpremote, mpy-cross
 python src/main.py                          # desktop demo: loop lag per backend
 python tests/run_tests.py                   # unit tests (CPython)
 ./deploy.py                                 # copy src/ to the board
-mpremote run tests/ad-hoc/probe-caps.py     # what does this board really offer?
+python tests/run_adhoc.py probe-caps        # what does this board really offer?
 mpremote run src/main.py                    # the demo, on the board
 ```
 

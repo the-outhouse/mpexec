@@ -51,7 +51,9 @@ is the dev/test host. Pure Python, no build step.
   [the-outhouse/micropython](https://github.com/the-outhouse/micropython),
   one branch per fix: `rp2-atomic-nowait` (the fix in
   `docs/issues/rp2-atomic-section-sev.md`), `rp2350-e2-safe-spinlock` on top
-  of it (`docs/issues/rp2350-poll-spin.md`), `esp32-mpexec-parallel` and
+  of it (`docs/issues/rp2350-poll-spin.md`), `rp2-mpexec-marker` (`, mpexec`
+  after the MCU name in `os.uname().machine`, for `caps.firmware`; not for
+  upstream), `esp32-mpexec-parallel` and
   `wiznet-toe-sockets` (on WIZnet's v1.29.0-WIZnet-timeout,
   `docs/issues/wiznet-toe-sockets.md`). Boards run the integration branches:
   `mpexec-v1.29` (v1.29.0 + the rp2 and esp32 branches) and
@@ -98,7 +100,11 @@ is the dev/test host. Pure Python, no build step.
   `pinned` (threads run off the loop's core) is always true except on esp32,
   where it needs the `mpexec parallel` board-name marker from
   `firmware/esp32/`. Stock esp32 keeps threads on the loop's core, so a
-  GIL-off build without the marker reads as `timesliced`.
+  GIL-off build without the marker reads as `timesliced`. `firmware` is
+  `mpexec` when `machine` has the marker (esp32's board name, rp2's
+  `, mpexec` after the MCU name from the fork's `rp2-mpexec-marker`),
+  otherwise `stock` for a release tag or nightly in `os.uname().version`
+  and `custom` for any other `git describe` (`-dirty`, a bare hash).
   Verified on a Pico 2 W (1.28), a Pico RP2040 (1.27) and an Olimex
   ESP32-P4-DevKit (1.29 `PRE_REV3`, no C6), the ESP32 target
   (`docs/todos/hardware-verification.md`, `docs/todos/esp32-pinned-core.md`).

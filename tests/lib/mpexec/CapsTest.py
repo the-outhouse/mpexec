@@ -1,7 +1,7 @@
 import unittest
 
 from mpexec import NONE, PARALLEL, TIMESLICED, Capabilities, probe
-from mpexec.caps import _esp32_cores, _esp32_pinned
+from mpexec.caps import CUSTOM, MPEXEC, STOCK, _esp32_cores, _esp32_pinned
 
 
 class CapabilitiesTest(unittest.TestCase):
@@ -49,6 +49,47 @@ class CapabilitiesTest(unittest.TestCase):
         self.assertTrue(caps.threads)
         self.assertGreaterEqual(caps.cores, 1)
         self.assertIn(caps.threading, (PARALLEL, TIMESLICED))
+
+
+class FirmwareTest(unittest.TestCase):
+    # machine and version strings as boards and images report them.
+
+    def firmware(self, machine, version):
+        return Capabilities("rp2", threads=True, gil=False, cores=2,
+                            machine=machine, version=version).firmware
+
+    def test_release_is_stock(self):
+        self.assertEqual(STOCK, self.firmware(
+            "Raspberry Pi Pico 2 W with RP2350", "v1.29.0 on 2026-08-24"))
+        self.assertEqual(STOCK, self.firmware(
+            "Generic ESP32 module with ESP32", "v1.28.0 on 2026-04-06 (GNU 14.2.0 MinSizeRel)"))
+
+    def test_vendor_release_is_stock(self):
+        self.assertEqual(STOCK, self.firmware(
+            "W6100-EVB-Pico2 with RP2350", "v1.27.0-WIZnet on 2025-12-30 (GNU 13.2.1 MinSizeRel)"))
+
+    def test_nightly_is_stock(self):
+        self.assertEqual(STOCK, self.firmware(
+            "Raspberry Pi Pico with RP2040", "v1.30.0-preview.86.g5b0b9fb5b5 on 2026-10-01"))
+
+    def test_local_builds_are_custom(self):
+        machine = "Raspberry Pi Pico 2 W with RP2350"
+        self.assertEqual(CUSTOM, self.firmware(machine, "v1.29.0-dirty on 2026-11-15"))
+        self.assertEqual(CUSTOM, self.firmware(machine, "v1.29.0-12-gfb3c5ba0c on 2026-11-15"))
+        self.assertEqual(CUSTOM, self.firmware(machine, "fb3c5ba0ca on 2026-11-25"))
+        self.assertEqual(CUSTOM, self.firmware(machine, "v1.27.0-WIZnet-dirty on 2025-12-30"))
+
+    def test_mpexec_builds_by_marker(self):
+        self.assertEqual(MPEXEC, self.firmware(
+            "Raspberry Pi Pico 2 W with RP2350, mpexec", "fb3c5ba0ca on 2026-11-25"))
+        self.assertEqual(MPEXEC, self.firmware(
+            "W5500-EVB-Pico with RP2040, mpexec", "85932cfca5-dirty on 2026-11-25"))
+        self.assertEqual(MPEXEC, self.firmware(
+            "Generic ESP32P4 with pre revision 3 chip, mpexec parallel with ESP32-P4",
+            "v1.29.0-dirty on 2026-11-16"))
+
+    def test_none_on_cpython(self):
+        self.assertIsNone(probe().firmware)
 
 
 class Esp32CoresTest(unittest.TestCase):

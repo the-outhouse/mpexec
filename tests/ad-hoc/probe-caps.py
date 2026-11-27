@@ -32,6 +32,7 @@ from mpexec import Executor, probe
 
 caps = probe()
 print("mpexec caps    :", caps)
+print("firmware       :", caps.firmware)
 
 
 def core_id():

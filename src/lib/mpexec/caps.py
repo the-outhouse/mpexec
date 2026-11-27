@@ -22,6 +22,11 @@ PARALLEL = "parallel"
 TIMESLICED = "timesliced"
 NONE = "none"
 
+# What built the firmware (Capabilities.firmware).
+STOCK = "stock"
+CUSTOM = "custom"
+MPEXEC = "mpexec"
+
 # esp32 variants with a single CPU core (os.uname().machine names the chip).
 _SINGLE_CORE_ESP32 = ("ESP32S2", "ESP32C2", "ESP32C3", "ESP32C5", "ESP32C6", "ESP32H2")
 
@@ -29,14 +34,20 @@ _SINGLE_CORE_ESP32 = ("ESP32S2", "ESP32C2", "ESP32C3", "ESP32C5", "ESP32C6", "ES
 # _thread threads to core 0 while the loop stays on core 1.
 ESP32_PINNED_MARKER = "mpexec parallel"
 
+# Every mpexec firmware build has this in os.uname().machine: esp32's
+# "mpexec parallel" board name, rp2's ", mpexec" after the MCU name.
+MPEXEC_MARKER = "mpexec"
+
 
 class Capabilities:
     """What the runtime offers. Plain values so tests can build any board."""
 
-    def __init__(self, platform, threads, gil, cores, pinned=True, machine=""):
+    def __init__(self, platform, threads, gil, cores, pinned=True, machine="", version=""):
         self.platform = platform
         # os.uname().machine, "<board> with <mcu>" ("" on CPython).
         self.machine = machine
+        # os.uname().version, "<git describe> on <date>" ("" on CPython).
+        self.version = version
         self.threads = threads
         self.gil = gil
         self.cores = cores
@@ -69,11 +80,43 @@ class Capabilities:
         See docs/issues/rp2350-poll-spin.md."""
         return self.platform == "rp2" and "RP2350" in self.machine.upper()
 
+    @property
+    def firmware(self):
+        """``"mpexec"``, ``"stock"`` or ``"custom"``; ``None`` on CPython.
+
+        mpexec's builds carry ``MPEXEC_MARKER`` in ``machine``. Otherwise the
+        build's ``git describe`` in ``version`` decides: a release tag
+        (``v1.29.0``, a vendor's ``v1.27.0-WIZnet``) or a micropython.org
+        nightly (``v1.30.0-preview.86.g5b0b9fb5b5``) is stock, and anything
+        else (``-dirty``, ``-12-gHASH``, a bare hash) was built locally."""
+        if MPEXEC_MARKER in self.machine:
+            return MPEXEC
+        if not self.version:
+            return None
+        return STOCK if _stock_tag(self.version.split(" on ", 1)[0]) else CUSTOM
+
     def __repr__(self):
         return ("Capabilities(platform={!r}, threads={}, gil={}, cores={}, pinned={}, "
-                "threading={!r}, machine={!r})").format(self.platform, self.threads, self.gil,
-                                                        self.cores, self.pinned, self.threading,
-                                                        self.machine)
+                "threading={!r}, firmware={!r}, machine={!r}, version={!r})").format(
+                    self.platform, self.threads, self.gil, self.cores, self.pinned,
+                    self.threading, self.firmware, self.machine, self.version)
+
+
+def _stock_tag(tag):
+    """Whether a ``git describe`` is an official build's (no ``re`` needed)."""
+    if not tag.startswith("v") or tag.endswith("-dirty"):
+        return False
+    parts = tag[1:].split("-")
+    if not all(n.isdigit() for n in parts[0].split(".")):
+        return False
+    if len(parts) == 1:
+        return True                                   # v1.29.0
+    if len(parts) > 2:
+        return False                                  # v1.29.0-12-gabc1234
+    suffix = parts[1]
+    if suffix.startswith("preview."):
+        return True                                   # micropython.org nightly
+    return suffix.isalpha()                           # v1.27.0-WIZnet
 
 
 def _gil():
@@ -134,6 +177,13 @@ def _machine():
     return os.uname().machine
 
 
+def _version():
+    if not MICROPYTHON:
+        return ""
+    import os
+    return os.uname().version
+
+
 def probe():
     """Capabilities of the running interpreter."""
     threads = _thread is not None
@@ -144,4 +194,5 @@ def probe():
         cores=_cores(),
         pinned=_pinned(),
         machine=_machine(),
+        version=_version(),
     )
