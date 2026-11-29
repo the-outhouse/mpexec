@@ -47,8 +47,8 @@ here and lives in its own todos, e.g. its `docs/todos/mpexec-integration.md`.
   mpremote closes it. Not a firmware bug. `run_adhoc` now drains the port
   before closing (`tests/mpremote_drain.py`), and from `.3` the esp32
   builds keep the stock board name with `, mpexec` after the MCU, as rp2
-  does (126 bytes: 0 hangs with plain mpremote on the D1 mini). Still
-  open: chip or driver, and an upstream report.
+  does (126 bytes: 0 hangs with plain mpremote on the D1 mini). Chip or
+  driver is out of scope.
 - [tooling.md](tooling.md) — DONE 2026-11-26: stale-file pruning is in
   `tests/run_adhoc.py`, which syncs `/lib/mpexec` by sha256 and clears old
   script copies before each on-device test. `--mpy` and freezing aren't

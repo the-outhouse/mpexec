@@ -1,10 +1,11 @@
 # D1 mini's CP2102 link replays data under mpremote
 
-**Status:** DONE 2026-11-27. `run_adhoc` runs mpremote through
-`tests/mpremote_drain.py` (0 hangs in 20 rounds, against 8 without), and
-from `v1.29.0-mpexec.3` the classic ESP32 banner is 126 bytes, so plain
-mpremote gets through too (0 hangs in 40 rounds). Still open: whether the CP2102 or the `cp210x` driver is at fault, and an
-upstream report. Not a firmware bug: the CP2102 USB-serial link (or
+**Status:** DONE 2026-11-27. From `v1.29.0-mpexec.3` the classic ESP32
+banner is back under the limit (126 bytes), so plain mpremote gets through
+(0 hangs in 40 rounds), and `run_adhoc` runs mpremote through
+`tests/mpremote_drain.py` as well (0 hangs in 20 rounds, against 8 without).
+Whether the CP2102 or the `cp210x` driver is at fault is out of scope: it
+isn't mpexec's bug, and mpexec no longer sets it off. Not a firmware bug: the CP2102 USB-serial link (or
 Linux's `cp210x` driver) replays data when **more than 130 bytes arrive
 while the port is closed**.
 mpremote closes the port right after its final Ctrl-B, and the friendly
@@ -66,10 +67,8 @@ names the release. A local build's longer `git describe` (`-dirty`,
 The P4 is unaffected: its console is the chip's own USB-JTAG (`cdc_acm`), with
 no CP2102. rp2 boards use native USB too.
 
-Not yet known: whether the CP2102 itself or the `cp210x` driver repeats the
-data. No matching report was found upstream. The closest are other `cp210x`
-reopen quirks (auto-RTS with auto-CTS, CP2102s that ignore event-insertion
-mode).
+Out of scope: whether the CP2102 itself or the `cp210x` driver repeats the
+data. No matching report was found upstream.
 
 ## The fix
 
@@ -102,12 +101,3 @@ the next `run_adhoc` call clears it. From `.3` the banner on a release tag
 is under 130 bytes, so plain mpremote gets through, but anything else
 printed while the port is closed sets it off too, and so does a local
 build's banner.
-
-## Next steps
-
-1. Run the threshold test from another machine or kernel to tell the chip
-   from the driver (it should become an ad-hoc script). If it's the driver,
-   report it to `linux-usb` with the threshold table, as
-   `docs/issues/cp210x-closed-port-replay.md`.
-2. If a host driver is needed on the D1 mini, have it run mpremote through
-   `mpremote_drain.py` too.

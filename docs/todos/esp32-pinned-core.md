@@ -1,12 +1,11 @@
 # Custom esp32 firmware: Python on both cores
 
-**Status:** go, as opt-in experimental firmware (2026-11-18, see
-[Decision](#decision-2026-11-18)). The patched P4 firmware has run on an Olimex
-ESP32-P4-DevKit (no C6) since 2026-11-15, with Python parallel on both cores
-and a cheap GC lock (allocating jobs scale 1.91×). It passed the long soak.
-The `caps.py` marker is done (2026-11-18). DONE 2026-11-25: a P4 with a C6
-coprocessor isn't needed; the Olimex P4 covers the chip
-(captured 2026-11-14; port facts checked against MicroPython master the same
+**Status:** DONE 2026-11-25: **go**, as opt-in experimental firmware
+(2026-11-18, see [Decision](#decision-2026-11-18)). The patched P4 firmware
+has run on an Olimex ESP32-P4-DevKit (no C6) since 2026-11-15, with Python
+parallel on both cores and a cheap GC lock (allocating jobs scale 1.91×). It
+passed the long soak. The `caps.py` marker is done (2026-11-18). A P4 with a
+C6 coprocessor isn't needed; the Olimex P4 covers the chip (captured 2026-11-14; port facts checked against MicroPython master the same
 day). Target chip: ESP32-P4; d1mini is a curiosity.
 **Firmware:** [../../firmware/esp32/](../../firmware/esp32/README.md)
 **Background:** [../notes/esp32.md](../notes/esp32.md)
