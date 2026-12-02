@@ -45,7 +45,8 @@ and `tests/ad-hoc/`; the issue file links to it rather than repeating it.
   ~380 KB/s. The fork's `wiznet-toe-sockets` branch fixes all of it
   (tested on the W6100: 4 clients at ~101 KB/s each, no lost bytes; and on
   the RP2040 W5500, which builds the same driver: ~79 KB/s each).
-  **Status:** draft, not filed, with a tested fix.
+  **Status:** parked: WIZnet's repo takes no issues, and the code is
+  moving upstream (micropython#19985); recheck there first.
 
 - [rp2-atomic-section-sev.md](rp2-atomic-section-sev.md) — MicroPython,
   `ports/rp2/mutex_extra.c`: with core 1 running, leaving the atomic

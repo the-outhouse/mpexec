@@ -1,13 +1,43 @@
 # WIZnet TOE firmware: poll never wakes, no backlog, closes go unseen
 
-**Status:** draft, not filed (2026-11-19), with a fix (the fork's
+**Status:** parked (2026-12-02): not filed, and not to be filed with WIZnet
+(see [Where to report it](#where-to-report-it)). Found 2026-11-19, with a fix (the fork's
 `wiznet-toe-sockets` branch) tested on the W6100-EVB-Pico2 and the
 W5500-EVB-Pico-PoE (2026-11-20). Images for both boards, with the rp2 fixes
 too, are in the fork's `v1.29.0-wiznet-mpexec.2` release. Found on WIZnet's
 v1.29.0-WIZnet-timeout TOE build for the W6100-EVB-Pico2
 (`TOE-W6100_EVB_PICO2-v1.29.0-preview.uf2`, sha256 `4694d10d…a9c42b`,
-source `fix-wiznet-timeout` @ `7395f7408`). To file at
-<https://github.com/WIZnet-ioNIC/WIZnet-EVB-Pico-micropython/issues>.
+source `fix-wiznet-timeout` @ `7395f7408`, still its latest).
+
+## Where to report it
+
+Checked 2026-12-02.
+
+- **Not WIZnet's repo.** WIZnet-ioNIC/WIZnet-EVB-Pico-micropython has
+  issues and discussions turned off, and its one pull request (#1,
+  2026-10-05) has had no response.
+- **The code is moving into MicroPython.** WIZnet is merging its TOE
+  socket work into upstream's `extmod/network_wiznet5k.c` (there's no
+  `network_wiznet6k.c` upstream): #19713 (merged 2026-09-17) switched it to
+  upstream ioLibrary; **micropython#19985** (open since 2026-11-20, by
+  `wiznet-grace`, no review yet) brings in `fix-wiznet-timeout`'s socket
+  timeouts, `b""` and `POLLHUP` after a peer close, `setsockopt()`, DNS
+  timeouts and static `ifconfig()`; #19984 adds the EVB-Pico2 boards and
+  the W6100-EVB-Pico.
+- **Against the findings below:** #19985 may cover 4 (`POLLHUP` on a peer
+  close) and 6 (timeouts); nothing in it touches 1 (poll never wakes), 3
+  (no backlog) or 5 (no FIN). 2 is micropython#20064.
+- **The fix doesn't apply as is:** `8ccbcb943` is against WIZnet's
+  `network_wiznet6k.c`, not upstream's `network_wiznet5k.c`.
+
+**When picked up:**
+1. Build upstream master with #19985 in TOE mode (`MICROPY_PY_LWIP=0`) for
+   the W5500-EVB-Pico (check that `firmware/rp2/wiznet-toe/build.sh` can
+   build a PR head, and whether the W6100 builds before #19984 merges), and
+   rerun `toe-poll.py` and `echo-stall` to see which findings remain.
+2. Post what's left as a comment on #19985, linking #20064 for the spin.
+3. Port the fix onto upstream's `network_wiznet5k.c` as a follow-up PR once
+   #19985 settles.
 
 "TOE" builds use the chip's own TCP/IP stack (the TCP offload engine)
 through the socket calls in `extmod/network_wiznet6k.c`, with no lwIP on the
@@ -116,8 +146,8 @@ timeouts on both sides (4, 5).
 
 ## Draft for WIZnet
 
-
-Ready to paste.
+Written for WIZnet's repo, which takes no issues; kept as the basis for
+the comment on #19985 once the findings are rechecked there.
 
 ---
 
