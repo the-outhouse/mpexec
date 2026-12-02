@@ -18,7 +18,7 @@ and `tests/ad-hoc/`; the issue file links to it rather than repeating it.
   set the event bit. Fix tested on the W6100 and the Pico 2 W: MicroPython's own mutexes on
   one E2-safe hardware spinlock (the fork's `rp2350-e2-safe-spinlock`), the
   rest left on software spinlocks. mpexec works around its share (the timer
-  pump). **Status:** draft, not filed.
+  pump). **Status:** filed as micropython#20063.
 - [gc-split-heap-auto-lock.md](gc-split-heap-auto-lock.md) — MicroPython,
   `py/gc.c`: with split-heap-auto and no GIL, growing the heap ran unlocked
   and then released a GC lock it didn't hold, so both cores could take the
@@ -55,7 +55,7 @@ and `tests/ad-hoc/`; the issue file links to it rather than repeating it.
   runs up to 1.6× slower. RP2040 and RP2350. A no-network repro on stock
   v1.29.0, and a fix tested on both chips (the fork's `rp2-atomic-nowait`;
   RP2350 also needs the poll-spin fix; the two are tested together).
-  **Status:** draft, not filed.
+  **Status:** filed as micropython#20064.
 
 ## Candidates
 
