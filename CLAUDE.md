@@ -202,8 +202,8 @@ holds only `src/lib/mpexec/` (installed as `mpexec/`), and the sdist adds
 `tests/PackageTest.py` builds both and fails on anything else. The version
 lives in one place, `__version__` in `src/lib/mpexec/__init__.py`.
 
-To release: bump `__version__`, commit, then push a matching tag
-(`git tag v0.1.0 && git push origin v0.1.0`). `.github/workflows/publish.yml`
+To release: bump `__version__`, commit, then push a tag that is the version
+number (`git tag 0.1.0 && git push origin 0.1.0`). `.github/workflows/publish.yml`
 checks the tag against `__version__`, runs the tests, builds, and uploads
 through PyPI's trusted publishing (no token; the PyPI project lists
 `the-outhouse/mpexec`, `publish.yml` and the `pypi` environment). A version
