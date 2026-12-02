@@ -1,11 +1,14 @@
 # modlwip: a TCP write that waits 10 s for memory blocks the loop, then drops its data
 
-**Status:** draft, not filed (2026-11-19). Reproduced on stock v1.29.0 (Pico 2
-W, WiFi), the v1.30.0-preview.298.g7622af7285 nightly (Pico 2 W), and
-WIZnet's v1.27.0 and v1.29.0-WIZnet-timeout lwIP builds (W6100-EVB-Pico2,
-Ethernet). The data loss was checked on stock v1.29.0 and the nightly, and
-current master has the same code. To file at
-<https://github.com/micropython/micropython/issues>.
+**Status:** raised upstream (2026-12-02). The stall is micropython#19704
+(and #19746 for timed sockets), fixed in PR #19705, under review. The data
+loss, which those miss, is a comment on that PR with the fix
+([#issuecomment-7341153990](https://github.com/micropython/micropython/pull/19705#issuecomment-7341153990)).
+Reproduced on stock v1.29.0 (Pico 2 W, WiFi), the
+v1.30.0-preview.298.g7622af7285 nightly (Pico 2 W), and WIZnet's v1.27.0
+and v1.29.0-WIZnet-timeout lwIP builds (W6100-EVB-Pico2, Ethernet). The
+data loss was checked on stock v1.29.0 and the nightly, and current master
+has the same code.
 
 It's in MicroPython's lwIP binding (`extmod/modlwip.c`), which rp2 uses,
 not in a network driver: the Pico 2 W on WiFi and the W6100 on Ethernet
@@ -117,6 +120,10 @@ From `extmod/modlwip.c`, matching the results above:
   `ERR_MEM`, and the function goes on to return `write_len`. The last
   `tcp_write()` failed, so none of those bytes were queued. Both the v1.29.0
   loop and master's have this exit.
+- **The fix for the loss:** keep `tcp_output()`'s result in its own
+  variable (`err_t out`, copied into `err` only when it fails), so `err`
+  still holds `tcp_write()`'s `ERR_MEM` at the timeout and the caller gets
+  `ENOMEM`. That covers both forms of the loop.
 - The only way a write returns the full length after exactly the 10 s limit
   is that exit, so the stall is in this retry, not in the wait for send
   buffer before it (which returns `EAGAIN` on a non-blocking socket).
@@ -131,9 +138,10 @@ From `extmod/modlwip.c`, matching the results above:
   to land and no segment is freed. That would also explain why polling
   during the retry (`6e79dcf9cc`) doesn't help.
 
-## Draft for upstream
+## Draft for a separate issue
 
-Ready to paste.
+Kept in case the loss needs its own issue (if #19705 stalls, or lands
+without the fix).
 
 ---
 
@@ -184,16 +192,21 @@ after `err = tcp_output(...)`, which is `ERR_OK`:
     return write_len;           // reported as sent
 ```
 
-v1.29.0's `for (int i = 0; i < 200; ++i)` loop ends the same way. A minimal
-fix for the loss is to set `err = ERR_MEM` before that `break` (and, for the
-v1.29.0 form, after the loop), so the caller gets `ENOMEM`.
+v1.29.0's `for (int i = 0; i < 200; ++i)` loop ends the same way. The fix
+for the loss is to keep `tcp_output()`'s result in its own variable, so
+`err` still holds `tcp_write()`'s `ERR_MEM` when the loop ends and the
+caller gets `ENOMEM`:
 
-The 10 s block on a non-blocking socket is the other half. Returning
-`MP_EAGAIN` straight away on `ERR_MEM` when `socket->timeout == 0` would let
-asyncio go back to the loop and read the other sockets. Nothing has been
-queued at that point, so it's safe. We haven't tried it, though:
-`MP_STREAM_POLL_WR` looks at `tcp_sndbuf()`, not the segment pool, so
-`drain()` might spin on a writable-but-full socket.
+```c
+        err_t out = tcp_output(socket->pcb.tcp);
+        if (out != ERR_OK) {
+            err = out;
+            break;
+        }
+```
+
+The 10 s block on a non-blocking socket is the other half: #19704, with
+`EAGAIN` on `ERR_MEM` in PR #19705.
 
 Why the memory doesn't come back on rp2, from reading the code: the pools are
 small (`MEMP_NUM_TCP_SEG` 32 shared by all connections, `TCP_SND_QUEUELEN`
