@@ -22,3 +22,6 @@ tests/ad-hoc/soak-logs/
 
 # Release images staged for gh release (firmware/release/<tag>/)
 firmware/release/
+
+# Clause resume code
+resume
