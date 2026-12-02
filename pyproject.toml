@@ -1,0 +1,32 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "mpexec"
+dynamic = ["version"]
+description = "Run work off the asyncio loop on the best lane a MicroPython board offers: core 1 on rp2, a thread elsewhere, or cooperatively."
+readme = "README.md"
+authors = [{ name = "Andy Harrison" }]
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.9"
+dependencies = []
+classifiers = [
+    "Programming Language :: Python :: Implementation :: MicroPython",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Framework :: AsyncIO",
+]
+
+[project.urls]
+Homepage = "https://github.com/the-outhouse/mpexec"
+Issues = "https://github.com/the-outhouse/mpexec/issues"
+
+[tool.hatch.version]
+path = "src/lib/mpexec/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/lib/mpexec"]
+
+[tool.hatch.build.targets.sdist]
+only-include = ["src/lib/mpexec", "README.md", "LICENSE"]

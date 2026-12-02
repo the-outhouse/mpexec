@@ -1,0 +1,41 @@
+# Publish to PyPI when a version tag (v0.1.0, ...) is pushed. Uses PyPI's
+# trusted publishing: no API token, but the project on PyPI must list this
+# repo, this workflow file and the `pypi` environment as a trusted publisher.
+name: publish
+
+on:
+  push:
+    tags: ["v*"]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: Check the tag matches __version__
+        run: |
+          v=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/lib/mpexec/__init__.py)
+          test "v$v" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME but __version__ is $v"; exit 1; }
+      - run: python -m pip install -r requirements.txt
+      - run: python tests/run_tests.py
+      - run: python -m build --no-isolation
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  pypi:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1

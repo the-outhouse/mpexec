@@ -4,6 +4,8 @@
 #
 #    pip-compile --output-file=requirements.txt requirements.in
 #
+build==1.6.1
+    # via -r requirements.in
 cffi==2.1.1
     # via cryptography
 click==8.5.1
@@ -20,6 +22,8 @@ esp-pylib[cli,ide,serial]==1.2.1
     # via esptool
 esptool==5.6.0
     # via -r requirements.in
+hatchling==1.33.0
+    # via -r requirements.in
 intelhex==2.3.0
     # via esptool
 markdown-it-py==4.3.0
@@ -30,12 +34,22 @@ mpremote==1.29.0
     # via -r requirements.in
 mpy-cross==1.29.0.post2
     # via -r requirements.in
+packaging==26.4
+    # via
+    #   build
+    #   hatchling
+pathspec==1.1.1
+    # via hatchling
 platformdirs==4.14.5
     # via mpremote
+pluggy==1.7.0
+    # via hatchling
 pycparser==3.12
     # via cffi
 pygments==2.21.0
     # via rich
+pyproject-hooks==1.3.3
+    # via build
 pyserial==3.5
     # via
     #   esp-pylib
@@ -57,5 +71,9 @@ rich-click==1.9.9
     # via
     #   esp-pylib
     #   esptool
+tomlkit==0.15.3
+    # via hatchling
+trove-classifiers==2026.9.21.13
+    # via hatchling
 websockets==17.4
     # via esp-pylib

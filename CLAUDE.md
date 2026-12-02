@@ -28,7 +28,7 @@ is the dev/test host. Pure Python, no build step.
   it's imported as `import mpexec` (`/lib` is on MicroPython's `sys.path`). Tests
   and `src/main.py` put `src/lib` on the path to match.
 - `src/main.py` — demo: loop lag per backend under a CPU-bound job.
-- `tests/lib/mpexec/*Test.py` — unittest suite. `tests/ad-hoc/` holds on-device
+- `tests/lib/mpexec/*Test.py` — unittest suite (`tests/PackageTest.py` checks the PyPI packages). `tests/ad-hoc/` holds on-device
   scripts, listed with what each one tells you in `tests/ad-hoc/README.md`
   (keep it current when adding one) (`probe-caps.py`, `gc-stall.py`, `gc-tuning.py`, `parallel-check.py`,
   `gc-soak.py`, `alloc-cost.py`, `gc-race.py`, `grow-race.py`), `rp2-core1-hazards.py`
@@ -193,3 +193,18 @@ Host-side scripts take their arguments with click (in `requirements.in`), not
 argparse. `run_adhoc` treats a `-host.py` with a `click.option("-d", ...)`
 as a driver that talks to the board over serial. Any other `-host.py` takes
 the board's IP as its first argument.
+
+## Releasing
+
+mpexec is on PyPI so the Outhouse Framework can pin a version. The wheel
+holds only `src/lib/mpexec/` (installed as `mpexec/`), and the sdist adds
+`README.md`, `LICENSE`, `pyproject.toml` and hatchling's `.gitignore`;
+`tests/PackageTest.py` builds both and fails on anything else. The version
+lives in one place, `__version__` in `src/lib/mpexec/__init__.py`.
+
+To release: bump `__version__`, commit, then push a matching tag
+(`git tag v0.1.0 && git push origin v0.1.0`). `.github/workflows/publish.yml`
+checks the tag against `__version__`, runs the tests, builds, and uploads
+through PyPI's trusted publishing (no token; the PyPI project lists
+`the-outhouse/mpexec`, `publish.yml` and the `pypi` environment). A version
+can't be uploaded twice, so a bad release needs a new number.

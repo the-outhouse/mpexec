@@ -150,13 +150,13 @@ mpremote run src/main.py                    # the demo, on the board
 ```
 
 Results for every board tested so far, and how to test a new one or give an
-ESP32 its second core, are in [docs/boards/](docs/boards/README.md).
+ESP32 its second core, are in [docs/boards/](https://github.com/the-outhouse/mpexec/blob/master/docs/boards/README.md).
 
 Flashing MicroPython onto a Pico 2 / ESP32 is covered in the Outhouse Framework's README.
 
 ## Running the Ad-hoc Test Suite
 
-The unit tests run on CPython. The scripts in [tests/ad-hoc/](tests/ad-hoc/README.md)
+The unit tests run on CPython. The scripts in [tests/ad-hoc/](https://github.com/the-outhouse/mpexec/blob/master/tests/ad-hoc/README.md)
 run on a real board and show what it actually does: real cores, GC pauses,
 flash, IRQs, network stalls and long soaks. Run them with `tests/run_adhoc.py`:
 
@@ -194,5 +194,5 @@ test and the board.
 
 Network tests use WIZnet Ethernet if the board has it, and otherwise WiFi
 from `/wifi.json` (`{"ssid": ..., "key": ...}`). What each script tells you
-is listed in [tests/ad-hoc/README.md](tests/ad-hoc/README.md). How to run a
-new board through them is in [docs/boards/testing.md](docs/boards/testing.md).
+is listed in [tests/ad-hoc/README.md](https://github.com/the-outhouse/mpexec/blob/master/tests/ad-hoc/README.md). How to run a
+new board through them is in [docs/boards/testing.md](https://github.com/the-outhouse/mpexec/blob/master/docs/boards/testing.md).

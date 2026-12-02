@@ -5,3 +5,5 @@ mpremote
 mpy-cross
 pyyaml
 python-minifier
+build
+hatchling

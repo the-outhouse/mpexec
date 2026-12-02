@@ -25,3 +25,5 @@ firmware/release/
 
 # Clause resume code
 resume
+# Package builds (python -m build)
+dist/
