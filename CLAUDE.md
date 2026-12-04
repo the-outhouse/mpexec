@@ -44,7 +44,8 @@ is the dev/test host. Pure Python, no build step.
   backend's flag and timer pumps, `poll-spin.py` counts `select.poll`'s
   passes with a socket open and core 1 idle or busy (the RP2350 spin),
   `atomic-spin.py` does the same for a pollable that takes the atomic
-  section (no network), and `echo-stall.py` plus
+  section (no network), `xip-cache.py` times a core-1 loop as bytecode and
+  as viper while core 0 spins, reading the XIP cache's counters, and `echo-stall.py` plus
   `echo-stall-host.py` reproduce rp2's ~10 s lwIP write stall and the bytes
   it drops, `toe-poll.py` plus `toe-poll-host.py` take WIZnet's TOE
   build's sockets apart with a plain `select.poll` server (logs in `tests/ad-hoc/soak-logs/`, gitignored).
