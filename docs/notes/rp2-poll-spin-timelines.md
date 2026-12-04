@@ -87,7 +87,8 @@ does the same: its loop waits in `ipoll()`.
 
 13. Core 1 plays no part. If a thread runs there (`poll-spin.py`'s CORE1
     part), it's slowed while core 0 spins: 3.42 → 4.65 s for a fixed loop
-    on the Pico 2 W. That slowdown is how mpexec's benchmarks exposed the
+    on the Pico 2 W. It's slowed through the XIP flash cache (see "Why core
+    1 slows" below). That slowdown is how mpexec's benchmarks exposed the
     spin. Without core 1 the only symptom is core 0 running flat out: more
     power, no visible error.
 
@@ -114,6 +115,38 @@ The scenario is `tests/ad-hoc/atomic-spin.py` on RP2040: no network, an
 `Atomic` pollable whose `ioctl` does
 `machine.enable_irq(machine.disable_irq())`, which is the atomic section.
 A WIZnet TOE socket does the same in C around every chip access.
+
+### Why the atomic section is a mutex, and where the SEV comes from
+
+The atomic section promises that nothing else touches the state it guards
+until it ends. With only core 0 running MicroPython, the only thing that
+can cut in is an interrupt on the same core, so disabling interrupts is
+enough. With a thread on core 1 it isn't: rp2 has no GIL, and disabling
+interrupts on core 0 doesn't stop core 1 entering its own atomic section
+on the same state. So both cores take `atomic_mutex`, with interrupts off
+as well. It's a recursive mutex because atomic sections nest; its owner
+and count let a core re-enter without deadlocking itself. The switch is
+correct and needed.
+
+The SEV comes from how a pico-sdk mutex waits. A core that finds the mutex
+taken sleeps in WFE, so the release must send an SEV to wake it, and it
+sends one every time, whether or not anyone is waiting.
+
+Two locks are involved:
+
+| | the mutex | the spinlock under it |
+|---|---|---|
+| Held for | the whole atomic section | a few instructions, while the mutex's owner and count are updated |
+| Protects | MicroPython's state | the mutex's own fields |
+| Sets core 0's event flag | on release, with the SEV (all chips) | when taken, on RP2350's software spinlocks (#20063) |
+
+`rp2-atomic-nowait` fixes the mutex: a waiter retries instead of sleeping,
+so the release needs no SEV. That's the design `pendsv.c` already uses for
+`pendsv_mutex`, and it's safe because atomic sections run with interrupts
+off and are kept short, so a waiter only spins briefly. On RP2040 that's
+the whole fix. `rp2350-e2-safe-spinlock` fixes the spinlock, moving it to
+E2-safe hardware spinlock 31. That's #20063's fix, which #20064 needs only
+on RP2350.
 
 ### Setup
 
@@ -158,8 +191,8 @@ A WIZnet TOE socket does the same in C around every chip access.
 
 13. Each SEV sets core 1's event flag too, which does nothing because core
     1 isn't in a WFE. Its loop still runs slower while core 0 spins: 6.41 →
-    7.97 s on the W5500-EVB-Pico, up to 1.6×. What links the two isn't
-    established.
+    7.97 s on the W5500-EVB-Pico, up to 1.6×, through the XIP flash cache
+    (see "Why core 1 slows" below).
 
 ### For comparison
 
@@ -185,6 +218,44 @@ A WIZnet TOE socket does the same in C around every chip access.
 | What sets core 0's event flag | taking a software spinlock, a side effect (steps 5 and 7) | the SEV in the mutex's release (step 7) |
 | Sent by | core 0, in its own poll pass | core 0, in its own poll pass |
 | Fix | MicroPython's mutexes on E2-safe hardware spinlock 31 | the atomic mutex made nowait: no SEV, waiters retry |
+
+## Why core 1 slows: the XIP flash cache
+
+rp2 runs the bytecode VM from flash, through one 16 KB XIP cache that both
+cores share. The spinning poll path (`modselect`, `modlwip`, the mutex code,
+the VM's call path for a Python pollable) is larger than the cache, so core
+0 keeps missing, and core 1's own fetches from flash slow down with it.
+
+`tests/ad-hoc/xip-cache.py` on the Pico 2 W, stock v1.29.0 (2026-12-04):
+core 1 runs a fixed loop as bytecode (from flash) and as viper (native code
+in RAM, no flash fetches), while core 0 sleeps in poll, runs a Python loop,
+or spins. The XIP counters cover both cores.
+
+| core 0 | poll passes/s | core 1, bytecode | core 1, viper | XIP misses/s, bytecode run | XIP misses/s, viper run |
+|---|---|---|---|---|---|
+| sleeps in poll | ~850 | 3.08 s | 2.99 s | ~34,000 | ~29,000 |
+| a Python loop | – | 3.24 s (1.05×) | 3.00 s | ~850 | ~930 |
+| spins: atomic section (#20064) | ~37,000 | 4.27 s (1.39×) | 3.00 s | ~843,000 | ~711,000 |
+| spins: lwIP socket (#20063) | ~47,700 | 4.67 s (1.52×) | 3.00 s | ~1,032,000 | ~900,000 |
+| spins: `ThreadSafeFlag` + socket | – | 4.18 s (1.36×) | 3.00 s | ~806,000 | ~732,000 |
+
+- **Only core 1's flash fetches are slowed.** The viper loop takes the same
+  time in every case, so it isn't RAM, bus or lock contention.
+- **The spin makes core 0 miss 700,000–900,000 times a second** (the viper
+  runs, where core 1 makes no XIP accesses), about 17 misses per pass in the
+  socket case. With core 1 running bytecode, misses rise by another
+  130,000–150,000 a second, and core 1 pays for them.
+- **A busy core 0 alone costs 5%:** a tight Python loop fits in the cache.
+  What hurts is the spin running a long path through different code on
+  every pass.
+- **Not separated:** whether core 1 misses because core 0 evicts its lines,
+  or waits behind core 0's misses at the flash interface. Both are XIP; the
+  counters can't tell them apart.
+- **With both fixes** (`v1.29.0-mpexec.3`), poll sleeps in every case,
+  core 1's bytecode loop takes 3.05–3.07 s, and misses stay at
+  20,000–44,000 a second.
+- **Not measured on RP2040.** Its VM runs from flash through the same kind
+  of cache, so #20064's slowdown there is likely the same.
 
 ## esp32
 

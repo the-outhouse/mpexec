@@ -15,6 +15,14 @@ WIZnet's v1.29 builds. Next: one PR with both fixes.
   is what mpexec's thread backend puts there. Then anything that enters and
   leaves MicroPython's atomic section in `select.poll`'s wait makes core 0
   spin and slows the worker.
+- **The worker is slowed through the XIP flash cache.** Each spinning pass
+  runs a path larger than the 16 KB cache both cores share, so core 0
+  misses ~700,000 times a second, and core 1's fetches from flash slow
+  down with it: on the Pico 2 W (stock v1.29.0, `tests/ad-hoc/xip-cache.py`)
+  a bytecode loop on core 1 runs 1.39× slower, while the same loop as viper
+  (native code in RAM) isn't slowed. Not measured on RP2040, whose VM runs
+  from flash through the same kind of cache
+  ([rp2-poll-spin-timelines.md](../notes/rp2-poll-spin-timelines.md)).
 - **Where that happens in practice:** WIZnet's TOE drivers take the atomic
   section around every chip access, so a TOE socket in the poll set spins
   poll. That's true of stock MicroPython's `network_wiznet5k.c` and of

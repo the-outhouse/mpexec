@@ -37,6 +37,14 @@ on `rp2-atomic-nowait`.
   not.** Whenever a socket is open, which is always on a node, core 0 runs
   flat out instead of sleeping in asyncio's poll. That costs power, and it
   slows whatever runs on core 1.
+- **Core 1 is slowed through the XIP flash cache.** The spin path is larger
+  than the 16 KB cache both cores share, so core 0 misses ~900,000 times a
+  second, and core 1's own fetches from flash slow down with it: on the
+  Pico 2 W (stock v1.29.0, `tests/ad-hoc/xip-cache.py`) a bytecode loop on
+  core 1 runs 1.52× slower with a socket open, while the same loop as viper
+  (native code in RAM) isn't slowed at all. So any core-1 job running from
+  flash, bytecode or C, pays it
+  ([rp2-poll-spin-timelines.md](../notes/rp2-poll-spin-timelines.md)).
 - **mpexec's share is worked around.** A pump waiting on a
   `ThreadSafeFlag`, a Python pollable, runs Python on each of those extra
   passes. So on RP2350 `Executor(pump_ms="auto")` polls the done-list on a
