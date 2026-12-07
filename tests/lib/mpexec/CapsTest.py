@@ -75,9 +75,17 @@ class FirmwareTest(unittest.TestCase):
     def test_local_builds_are_custom(self):
         machine = "Raspberry Pi Pico 2 W with RP2350"
         self.assertEqual(CUSTOM, self.firmware(machine, "v1.29.0-dirty on 2026-11-15"))
-        self.assertEqual(CUSTOM, self.firmware(machine, "v1.29.0-12-gfb3c5ba0c on 2026-11-15"))
+        self.assertEqual(CUSTOM, self.firmware(machine, "v1.29.0-12.gfb3c5ba0c on 2026-11-15"))
+        self.assertEqual(CUSTOM, self.firmware(machine, "v1.29.0-12.gfb3c5ba0c.dirty on 2026-11-15"))
         self.assertEqual(CUSTOM, self.firmware(machine, "fb3c5ba0ca on 2026-11-25"))
-        self.assertEqual(CUSTOM, self.firmware(machine, "v1.27.0-WIZnet-dirty on 2025-12-30"))
+        self.assertEqual(CUSTOM, self.firmware(machine, "v1.27.0-WIZnet.dirty on 2025-12-30"))
+
+    def test_dirty_nightly_is_custom(self):
+        # makeversionhdr.py's ".dirty": "preview." alone doesn't make it stock.
+        machine = "Raspberry Pi Pico with RP2040"
+        self.assertEqual(CUSTOM, self.firmware(
+            machine, "v1.30.0-preview.86.g5b0b9fb5b5.dirty on 2026-10-01"))
+        self.assertEqual(CUSTOM, self.firmware(machine, "v1.30.0-preview.dirty on 2026-10-01"))
 
     def test_mpexec_builds_by_marker(self):
         self.assertEqual(MPEXEC, self.firmware(

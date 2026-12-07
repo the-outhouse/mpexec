@@ -88,7 +88,8 @@ class Capabilities:
         build's ``git describe`` in ``version`` decides: a release tag
         (``v1.29.0``, a vendor's ``v1.27.0-WIZnet``) or a micropython.org
         nightly (``v1.30.0-preview.86.g5b0b9fb5b5``) is stock, and anything
-        else (``-dirty``, ``-12-gHASH``, a bare hash) was built locally."""
+        else (``-dirty`` or ``.dirty``, ``-12.gHASH``, a bare hash) was built
+        locally."""
         if MPEXEC_MARKER in self.machine:
             return MPEXEC
         if not self.version:
@@ -103,8 +104,14 @@ class Capabilities:
 
 
 def _stock_tag(tag):
-    """Whether a ``git describe`` is an official build's (no ``re`` needed)."""
-    if not tag.startswith("v") or tag.endswith("-dirty"):
+    """Whether a ``git describe`` is an official build's (no ``re`` needed).
+
+    As the board reports it: MicroPython's ``makeversionhdr.py`` turns every
+    ``-`` after the first into ``.``, so a dirty tree ends ``-dirty`` at a tag
+    (``v1.29.0-dirty``) but ``.dirty`` anywhere else
+    (``v1.30.0-preview.86.g5b0b9fb5b5.dirty``).
+    """
+    if not tag.startswith("v") or tag.endswith("-dirty") or tag.endswith(".dirty"):
         return False
     parts = tag[1:].split("-")
     if not all(n.isdigit() for n in parts[0].split(".")):
@@ -112,7 +119,7 @@ def _stock_tag(tag):
     if len(parts) == 1:
         return True                                   # v1.29.0
     if len(parts) > 2:
-        return False                                  # v1.29.0-12-gabc1234
+        return False                                  # v1.29.0-12-gabc1234 (git's spelling)
     suffix = parts[1]
     if suffix.startswith("preview."):
         return True                                   # micropython.org nightly
