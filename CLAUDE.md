@@ -53,29 +53,32 @@ is the dev/test host. Pure Python, no build step.
   [the-outhouse/micropython](https://github.com/the-outhouse/micropython),
   one branch per fix: `rp2-atomic-nowait` (the fix in
   `docs/issues/rp2-atomic-section-sev.md`), `rp2350-e2-safe-spinlock` on top
-  of it (`docs/issues/rp2350-poll-spin.md`), `esp32-mpexec-parallel` and
-  `wiznet-toe-sockets` (on WIZnet's v1.29.0-WIZnet-timeout,
-  `docs/issues/wiznet-toe-sockets.md`). Boards run the integration branches:
-  `mpexec-v1.29` (v1.29.0 + the rp2 and esp32 branches) and
-  `mpexec-wiznet-v1.29` (WIZnet's + the TOE fix + the rp2 fixes,
-  cherry-picked). Both build scripts source `firmware/fork-checkout.sh` and
-  build `REF` (a fork branch, commit, or upstream/WIZnet tag; `FORK=` points
-  at a local clone to build an unpushed branch). Built images are attached
-  to the fork's releases (`v1.29.0-mpexec.3`, `v1.29.0-wiznet-mpexec.2`).
-- `firmware/esp32/` — podman build script for the experimental
-  no-GIL "mpexec parallel" firmware (`_thread` on core 0), one `MPEXEC` variant
-  per dual-core board (ESP32-P4, classic ESP32). `stock/` holds the stock
-  micropython.org images to go back to. Build cache in `build/` (gitignored).
-  `firmware/rp2/stock/` holds stock micropython.org rp2 images: the WIZnet
-  RP2040 boards' (W5500 and W5100S EVB-Pico, 1.29) and the Pico 2 W's (1.29,
-  the target, and 1.28, for comparisons). `firmware/rp2/wiznet-toe/build.sh`
-  builds rp2 firmware for WIZnet boards, TOE mode (the chip's own TCP stack)
-  from `mpexec-wiznet-v1.29` by default, for any WIZnet board in that source
-  (they all build `network_wiznet6k.c`; tested on the W6100-EVB-Pico2 and
-  W5500-EVB-Pico). It also builds lwIP (`STACK=lwip`), RP2350
-  hardware-spinlock variants (`SW_SPIN_LOCKS=0`, for testing only) and any
-  other ref, e.g. stock `REF=v1.29.0` (podman; build cache in
-  `firmware/rp2/build/`).
+  of it (`docs/issues/rp2350-poll-spin.md`), `rp2-mpexec-mark`,
+  `esp32-mpexec-parallel`, `wiznet-boards` (WIZnet's EVB boards),
+  `wiznet-toe-sockets` (`docs/issues/wiznet-toe-sockets.md`) and
+  `wiznet-toe-variant`. Boards run `develop-1.29`: `v1.29.0` with every fix
+  branch merged in (`--no-ff`, not cherry-picked), released as
+  `v1.29.0-outhouse.N` tags. The older integration branches `mpexec-v1.29`
+  and `mpexec-wiznet-v1.29` and their `v1.29.0-mpexec.N` /
+  `v1.29.0-wiznet-mpexec.N` releases are superseded. Every build keeps
+  `, mpexec` after the MCU name (`caps.py` relies on it).
+- `firmware/` — builds are [mpfreezer](https://pypi.org/project/mpfreezer/)
+  specs, one per image: `esp32/ESP32_GENERIC_P4-PRE_REV3_MPEXEC.yaml` and
+  `esp32/ESP32_GENERIC-MPEXEC.yaml` (the experimental no-GIL "mpexec
+  parallel" firmware, `_thread` on core 0), `rp2/RPI_PICO2_W.yaml`, and
+  `rp2/W6100_EVB_PICO2-TOE.yaml` and `rp2/W5500_EVB_PICO-TOE.yaml` (WIZnet
+  boards in TOE mode, the chip's own TCP stack; TOE is a board variant).
+  Each builds the fork at the current `v1.29.0-outhouse.N` with
+  `freeze: []`: nothing of mpexec's is frozen (`docs/todos/tooling.md`).
+  `mpfreezer build firmware/<port>/<spec>.yaml` writes the image to
+  `firmware/<port>/build/` (gitignored); `--ref`, `--repo`, `--board`,
+  `--variant` and `--micropython` build other refs, clones, boards and local
+  edits (`firmware/rp2/wiznet-toe/README.md`). `firmware/esp32/README.md`
+  and `firmware/rp2/wiznet-toe/README.md` say what the esp32 and TOE changes
+  do. `firmware/<chip>/stock/` holds stock micropython.org images to go back
+  to (the WIZnet RP2040 boards', the Pico 2 W's 1.29 and 1.28, and the
+  esp32 boards'). `firmware/release/<tag>/` stages release images and notes
+  for `gh release` (gitignored).
 - `docs/boards/` — the per-board results tables (`README.md`), how to test a
   new board (`testing.md`, the `--profile common` soak) and how to build the
   second-core ESP32 firmware (`second-core.md`). Keep the tables current when a
@@ -172,6 +175,7 @@ python src/main.py               # desktop demo
 ./deploy.py [-d /dev/ttyACM0] [--dry-run] [--run]   # mpremote copy of src/
 python tests/run_adhoc.py --list                    # the on-device tests
 python tests/run_adhoc.py -d /dev/ttyACM0 [--log] NAME [ARGS...]
+mpfreezer build firmware/rp2/RPI_PICO2_W.yaml          # a firmware image (podman)
 ```
 
 `deploy.py` is intentionally minimal (skips `__pycache__/`, `*.md`), and it

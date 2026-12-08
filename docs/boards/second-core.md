@@ -24,8 +24,10 @@ for the decision.
 
 The `esp32-mpexec-parallel` branch of
 [the-outhouse/micropython](https://github.com/the-outhouse/micropython), on
-MicroPython v1.29.0, merged into `mpexec-v1.29`, which `build.sh` builds. A
-build without one of its variants behaves exactly as stock.
+MicroPython v1.29.0, merged into the fork's `develop-1.29` (every fix the
+fork carries; releases `v1.29.0-outhouse.N`), which the specs in
+`firmware/esp32/` build. A build without one of its variants behaves exactly
+as stock.
 
 1. **Builds without the GIL** (`MICROPY_PY_THREAD_GIL=0`), and pins `_thread`
    tasks to core 0 (`MP_THREAD_COREID=0`).
@@ -49,17 +51,18 @@ The full list, and why each change is there, is in
 
 Prebuilt images for the ESP32-P4 (`PRE_REV3`) and the classic ESP32 are
 attached to the fork's [`v1.29.0-mpexec.3`](https://github.com/the-outhouse/micropython/releases/tag/v1.29.0-mpexec.3) release; flash
-one as below in place of the built file. To build, you need podman (or
-`RUNTIME=docker`). The first build takes about 10 minutes.
+one as below in place of the built file. To build, you need
+[mpfreezer](https://pypi.org/project/mpfreezer/) and podman or docker. The
+first build takes about 10 minutes; mpfreezer prints the flash command.
 
 ```shell
 # ESP32-P4, pre-rev3 silicon (the Olimex DevKit is v1.3)
-firmware/esp32/build.sh
-esptool --port /dev/ttyACM0 --baud 460800 write-flash 0x2000 firmware/esp32/build/firmware-ESP32_GENERIC_P4-PRE_REV3_MPEXEC.bin
+mpfreezer build firmware/esp32/ESP32_GENERIC_P4-PRE_REV3_MPEXEC.yaml
+esptool --port /dev/ttyACM0 --baud 460800 write-flash 0x2000 firmware/esp32/build/ESP32_GENERIC_P4-PRE_REV3_MPEXEC-v1.29.0-outhouse.1.bin
 
 # Classic ESP32
-BOARD=ESP32_GENERIC VARIANT=MPEXEC firmware/esp32/build.sh
-esptool --port /dev/ttyUSB0 --baud 460800 write-flash 0x1000 firmware/esp32/build/firmware-ESP32_GENERIC-MPEXEC.bin
+mpfreezer build firmware/esp32/ESP32_GENERIC-MPEXEC.yaml
+esptool --port /dev/ttyUSB0 --baud 460800 write-flash 0x1000 firmware/esp32/build/ESP32_GENERIC-MPEXEC-v1.29.0-outhouse.1.bin
 ```
 
 Flashing without an erase keeps the filesystem, so `/lib/mpexec` and
@@ -98,10 +101,11 @@ from `PRE_REV3` and keeps its board name. Then:
    or a rewritten `lockfiles/` entry, which a failed configure can leave
    behind.
 2. Build it before pushing, from the clone:
-   `FORK=~/code/micropython REF=esp32-mpexec-parallel BOARD=<board> VARIANT=MPEXEC firmware/esp32/build.sh`.
-   `firmware/esp32/build/micropython` is only a build cache; edits made
-   there are thrown away on the next build.
-3. Push the branch and merge it into `mpexec-v1.29`.
+   `mpfreezer build firmware/esp32/ESP32_GENERIC-MPEXEC.yaml --repo ~/code/micropython --ref esp32-mpexec-parallel --board <board> --out firmware/esp32/build/<board>-MPEXEC.bin`.
+   mpfreezer's cache is only a build cache; edits made in its worktrees are
+   thrown away on the next build.
+3. Push the branch, merge it into the fork's `develop-1.29`, and add a spec
+   for the board to `firmware/esp32/`.
 
 A new CPU architecture would also need a `gc_helper_get_regs_and_sp()` that
 gets every register the caller might hold onto the stack. RISC-V and Xtensa
@@ -109,9 +113,11 @@ are covered.
 
 ## Freezing the Outhouse Framework into it
 
-The Outhouse Framework's freeze tool builds its own firmware. For a
-second-core board it has to start from the fork's `mpexec-v1.29`, and it must keep
-the `, mpexec` marker in `MICROPY_HW_MCU_NAME`. mpexec itself doesn't need
+The Outhouse Framework's freeze command builds its own firmware, through
+mpfreezer. For a second-core board its spec builds the fork
+(`micropython_repo:`) at a `v1.29.0-outhouse.N` release with the board's
+`MPEXEC` variant, as `firmware/esp32/`'s specs do, which keeps the `, mpexec`
+marker in `MICROPY_HW_MCU_NAME`. mpexec itself doesn't need
 freezing ([../todos/tooling.md](../todos/tooling.md)).
 
 ## Rules for jobs on these builds

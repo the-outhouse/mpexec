@@ -1,0 +1,12 @@
+# The Pico 2 W with the fork's rp2 fixes: poll sleeps with core 1 running
+# (rp2-atomic-nowait) and with an lwIP socket open (rp2350-e2-safe-spinlock),
+# and `, mpexec` after the MCU name. Any other rp2 board builds the same with
+# --board (RPI_PICO, RPI_PICO_W, RPI_PICO2, ...).
+#   mpfreezer build firmware/rp2/RPI_PICO2_W.yaml
+freezer:
+  micropython_repo: https://github.com/the-outhouse/micropython
+  micropython_ref: v1.29.0-outhouse.1
+  port: rp2
+  board: RPI_PICO2_W
+  out: build/RPI_PICO2_W-v1.29.0-outhouse.1.uf2
+  freeze: []

@@ -1,0 +1,12 @@
+# WIZnet's W5500-EVB-Pico (and -PoE, RP2040) in TOE mode, as
+# W6100_EVB_PICO2-TOE.yaml. Every WIZnet board in the fork has the TOE
+# variant: W5100S, W5500, W55RP20, W6100 and W6300, RP2040 and RP2350.
+#   mpfreezer build firmware/rp2/W5500_EVB_PICO-TOE.yaml
+freezer:
+  micropython_repo: https://github.com/the-outhouse/micropython
+  micropython_ref: v1.29.0-outhouse.1
+  port: rp2
+  board: W5500_EVB_PICO
+  variant: TOE
+  out: build/W5500_EVB_PICO-TOE-v1.29.0-outhouse.1.uf2
+  freeze: []

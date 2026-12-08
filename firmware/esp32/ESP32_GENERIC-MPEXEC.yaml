@@ -1,0 +1,13 @@
+# mpexec's "parallel" firmware for a classic dual-core ESP32 (a D1 mini, say):
+# no GIL, _thread pinned to core 0 (README.md here). Core 0 also runs WiFi, so
+# it's the worst case. The banner stays under 130 bytes, which a CP2102
+# console needs (mpfreezer reports it after the build).
+#   mpfreezer build firmware/esp32/ESP32_GENERIC-MPEXEC.yaml
+freezer:
+  micropython_repo: https://github.com/the-outhouse/micropython
+  micropython_ref: v1.29.0-outhouse.1
+  port: esp32
+  board: ESP32_GENERIC
+  variant: MPEXEC
+  out: build/ESP32_GENERIC-MPEXEC-v1.29.0-outhouse.1.bin
+  freeze: []

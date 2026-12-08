@@ -10,24 +10,32 @@ reference for what the firmware changes.
 
 Prebuilt images for both boards are attached to the fork's
 [`v1.29.0-mpexec.3`](https://github.com/the-outhouse/micropython/releases/tag/v1.29.0-mpexec.3) release.
+The fork's `develop-1.29` (`v1.29.0` with every fix it carries merged in)
+has the same esp32 change; its releases are `v1.29.0-outhouse.N`.
 
 The change is to MicroPython's `esp32` port, which covers every chip.
 Each board gets an `MPEXEC` variant. There are two so far: the ESP32-P4
 (`ESP32_GENERIC_P4`, `PRE_REV3_MPEXEC`, the default) and the classic ESP32.
 
 ```shell
-firmware/esp32/build.sh     # podman + espressif/idf:v5.5.2, ~10 min cold
-esptool --port /dev/ttyACM0 --baud 460800 write-flash 0x2000 firmware/esp32/build/firmware-ESP32_GENERIC_P4-PRE_REV3_MPEXEC.bin
+mpfreezer build firmware/esp32/ESP32_GENERIC_P4-PRE_REV3_MPEXEC.yaml   # ~10 min cold
+esptool --port /dev/ttyACM0 --baud 460800 write-flash 0x2000 firmware/esp32/build/ESP32_GENERIC_P4-PRE_REV3_MPEXEC-v1.29.0-outhouse.1.bin
 ```
+
+[mpfreezer](https://pypi.org/project/mpfreezer/) builds a spec in podman or
+docker, picking the esp-idf image MicroPython pins at that ref, and prints the
+flash command and the banner's length. Each spec here builds the fork at
+`v1.29.0-outhouse.1`; `--ref` builds another branch, tag or commit of it, and
+`--repo ~/code/micropython` a local clone (an unpushed branch).
 
 The same source also builds for the classic dual-core ESP32 (tested on a D1
 mini ESP32, ESP32-D0WD-V3, 2026-11-18). There core 0 also runs the WiFi
 stack, so it is the worst case, not the target:
 
 ```shell
-BOARD=ESP32_GENERIC VARIANT=MPEXEC firmware/esp32/build.sh
+mpfreezer build firmware/esp32/ESP32_GENERIC-MPEXEC.yaml
 esptool --port /dev/ttyUSB0 erase-flash      # first time only: wipes the filesystem
-esptool --port /dev/ttyUSB0 --baud 460800 write-flash 0x1000 firmware/esp32/build/firmware-ESP32_GENERIC-MPEXEC.bin
+esptool --port /dev/ttyUSB0 --baud 460800 write-flash 0x1000 firmware/esp32/build/ESP32_GENERIC-MPEXEC-v1.29.0-outhouse.1.bin
 ```
 
 Flashing without an erase keeps the filesystem, including a deployed
@@ -44,9 +52,9 @@ the same offset. Each is from micropython.org:
 
 The source is the `esp32-mpexec-parallel` branch of
 [the-outhouse/micropython](https://github.com/the-outhouse/micropython),
-merged into `mpexec-v1.29`. `build.sh` checks out `REF` (default
-`mpexec-v1.29`; see `../fork-checkout.sh`) into `build/micropython`. Built
-from `mpexec-v1.29` (`fb3c5ba0c`, the release), both variants pass
+merged into `mpexec-v1.29` and, since 2026-12-08, `develop-1.29`, which the
+specs here build. Built from `mpexec-v1.29` (`fb3c5ba0c`, the release),
+both variants pass
 (2026-11-25): `probe()` reads `parallel`, and `parallel-check.py`
 gives 1.99× / 1.90× on the P4 and 1.38× / 1.71× on the D1 mini.
 
@@ -121,9 +129,10 @@ The IDLE-task watchdog is not a problem: stock `sdkconfig.base` already sets
 
 - The `espressif/idf:v5.5.2` image ships `idf-component-manager` 2.4.2,
   which fails on esp_hosted 2.7.0's manifest with `Missing required kconfig
-  option after retry`. `build.sh` upgrades it to the latest 2.x first.
-- Run `make submodules` without `BOARD=`, as MicroPython's CI does.
+  option after retry`. mpfreezer upgrades it before building (the old
+  `build.sh` did the same).
 - A failed configure leaves `ports/esp32/managed_components/` and a
-  rewritten `lockfiles/dependencies.lock.esp32p4` in the checkout. Restore
-  the lockfile (`git checkout`) and delete that directory before retrying, or
-  delete `build/` and start over.
+  rewritten `lockfiles/dependencies.lock.esp32p4` in the checkout. mpfreezer
+  restores tracked files in its cached worktree before each build, so the
+  next build isn't `-dirty`; if `managed_components/` is the trouble, `mpfreezer
+  cache prune --all` starts over.

@@ -1,6 +1,7 @@
 click
 cryptography
 esptool
+mpfreezer
 mpremote
 mpy-cross
 pyyaml

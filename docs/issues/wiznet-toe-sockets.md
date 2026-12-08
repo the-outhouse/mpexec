@@ -32,8 +32,9 @@ Checked 2026-12-02.
 
 **When picked up:**
 1. Build upstream master with #19985 in TOE mode (`MICROPY_PY_LWIP=0`) for
-   the W5500-EVB-Pico (check that `firmware/rp2/wiznet-toe/build.sh` can
-   build a PR head, and whether the W6100 builds before #19984 merges), and
+   the W5500-EVB-Pico (mpfreezer builds a PR head with `--repo` and
+   `--ref` naming a branch that holds it; check whether the W6100 builds
+   before #19984 merges), and
    rerun `toe-poll.py` and `echo-stall` to see which findings remain.
 2. Post what's left as a comment on #19985, linking #20064 for the spin.
 3. Port the fix onto upstream's `network_wiznet5k.c` as a follow-up PR once

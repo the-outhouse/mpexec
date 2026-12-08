@@ -90,7 +90,8 @@ At the nightly's commit (`7622af7285`, pico-sdk `079c6f39`), and WIZnet's
 **The test.** WIZnet's v1.29 lwIP build for the W6100-EVB-Pico2, built
 twice from the same source, once as is and once with
 `PICO_USE_SW_SPIN_LOCKS=0` (`firmware/rp2/wiznet-toe/build.sh` with
-`STACK=lwip SW_SPIN_LOCKS=0`), with `tests/ad-hoc/poll-spin.py` (its
+`STACK=lwip SW_SPIN_LOCKS=0`; that script is gone, and
+`firmware/rp2/wiznet-toe/README.md` says how to build it now), with `tests/ad-hoc/poll-spin.py` (its
 core-1 loop doesn't allocate, so the slowdown isn't the GC):
 
 | build | `ioctl`/s, no socket → socket | core-1 loop, flag → flag + socket |

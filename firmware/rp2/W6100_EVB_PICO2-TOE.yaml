@@ -1,0 +1,12 @@
+# WIZnet's W6100-EVB-Pico2 in TOE mode: TCP/IP on the W6100 itself, no lwIP,
+# with the TOE socket fix and the rp2 fixes (wiznet-toe/README.md). Drop
+# `variant:` for the lwIP build of the same source.
+#   mpfreezer build firmware/rp2/W6100_EVB_PICO2-TOE.yaml
+freezer:
+  micropython_repo: https://github.com/the-outhouse/micropython
+  micropython_ref: v1.29.0-outhouse.1
+  port: rp2
+  board: W6100_EVB_PICO2
+  variant: TOE
+  out: build/W6100_EVB_PICO2-TOE-v1.29.0-outhouse.1.uf2
+  freeze: []

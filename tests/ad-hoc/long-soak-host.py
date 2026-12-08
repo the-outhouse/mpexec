@@ -40,8 +40,8 @@ import click
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, "..", ".."))
 BOARD_SCRIPT = os.path.join(HERE, "long-soak.py")
-FW_SRC = os.path.join(ROOT, "firmware", "esp32", "build", "micropython")   # firmware/esp32/build.sh's checkout
-ELF = os.path.join(FW_SRC, "ports", "esp32", "build-ESP32_GENERIC_P4-PRE_REV3_MPEXEC", "micropython.elf")
+# The P4 firmware's spec; --elf defaults to its build in mpfreezer's cache.
+P4_SPEC = os.path.join(ROOT, "firmware", "esp32", "ESP32_GENERIC_P4-PRE_REV3_MPEXEC.yaml")
 IDF_IMAGE = os.environ.get("IDF_IMAGE", "docker.io/espressif/idf:v5.5.2")
 
 CRASH_RE = re.compile(r"Guru Meditation|^rst:|ESP-ROM:|abort\(\) was called|Backtrace:|"
@@ -216,12 +216,37 @@ def copy_script(port):
                    check=True)
 
 
+def default_elf(spec=P4_SPEC):
+    """The spec's micropython.elf in mpfreezer's cache, or "none" if it isn't built.
+
+    mpfreezer builds in a worktree per commit, so this is the build of the
+    commit the spec's ref was last fetched at (no network).
+    """
+    try:
+        from mpfreezer import cache, config
+        spec = config.build_spec(config.resolve(spec))
+        root = cache.cache_dir()
+        sha = cache.cached_commit(root, spec["micropython_ref"], source=spec["micropython_repo"])
+    except (ImportError, ValueError, OSError):
+        return "none"
+    if not sha:
+        return "none"
+    build = "build-" + spec["board"] + ("-" + spec["variant"] if spec["variant"] else "")
+    elf = os.path.join(cache.worktree_dir(root, sha), "ports", "esp32", build, "micropython.elf")
+    return elf if os.path.exists(elf) else "none"
+
+
 def save_build_info(log, elf):
     info = {}
+    # The elf sits in the firmware's checkout (mpfreezer's worktree), so its git
+    # says which commit, and whether anything in it was edited.
+    fw_src = os.path.dirname(elf) if elf != "none" else None
     for key, cmd in (("repo_head", ["git", "-C", ROOT, "rev-parse", "HEAD"]),
                      ("repo_dirty", ["git", "-C", ROOT, "status", "--porcelain"]),
-                     ("firmware_head", ["git", "-C", FW_SRC, "rev-parse", "HEAD"]),
-                     ("firmware_dirty", ["git", "-C", FW_SRC, "status", "--porcelain", "--untracked-files=no"])):
+                     ("firmware_head", ["git", "-C", fw_src, "rev-parse", "HEAD"]),
+                     ("firmware_dirty", ["git", "-C", fw_src, "status", "--porcelain", "--untracked-files=no"])):
+        if fw_src is None and key.startswith("firmware"):
+            continue
         try:
             info[key] = subprocess.run(cmd, capture_output=True, text=True).stdout.strip()
         except OSError:
@@ -656,7 +681,8 @@ def decode_crashes(log):
 @click.option("--decode", is_flag=True, help="addr2line crash addresses afterwards (podman).")
 @click.option("--local", is_flag=True, help="Run the board script on CPython instead.")
 @click.option("--board-opts", help="JSON options for long-soak.py, e.g. '{\"precollect\": false}'.")
-@click.option("--elf", default=ELF, help="Firmware elf to keep with the log, or 'none' (stock).")
+@click.option("--elf", default=default_elf, show_default="the P4 spec's build, if any",
+              help="Firmware elf to keep with the log, or 'none' (stock).")
 def main(**kw):
     args = types.SimpleNamespace(**kw)
     prof = PROFILES[args.profile]

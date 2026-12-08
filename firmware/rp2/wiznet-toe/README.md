@@ -22,24 +22,37 @@ cases, `atomic-spin.py` at ~820 passes/s with core 1 busy, and
 `poll-spin.py` at ~1,800/s with a socket open, as in the results below.
 Other WIZnet boards build the same driver but are untested.
 
+Since 2026-12-08 the fix is in the fork's `develop-1.29`, `v1.29.0` with
+every fix the fork carries merged in, WIZnet's boards included. Its first
+release, `v1.29.0-outhouse.1`, passes all six `toe-poll.py` cases on the
+W6100-EVB-Pico2.
+
 ## Build and flash
 
+The build is [mpfreezer](https://pypi.org/project/mpfreezer/) (podman or
+docker, and git), from a spec in `firmware/rp2/`:
+
 ```shell
-firmware/rp2/wiznet-toe/build.sh                 # W6100-EVB-Pico2, TOE, mpexec-wiznet-v1.29
-BOARD=W5500_EVB_PICO firmware/rp2/wiznet-toe/build.sh    # W5500-EVB-Pico(-PoE), RP2040
-BOARD=W5500_EVB_PICO2 firmware/rp2/wiznet-toe/build.sh   # another WIZnet board (untested)
-STACK=lwip firmware/rp2/wiznet-toe/build.sh      # the lwIP build of the same source
-STACK=lwip SW_SPIN_LOCKS=0 firmware/rp2/wiznet-toe/build.sh   # ...with RP2350 hardware spinlocks
-REF=wiznet-toe-sockets~1 firmware/rp2/wiznet-toe/build.sh  # WIZnet's source, unfixed
-REF=wiznet-toe-sockets firmware/rp2/wiznet-toe/build.sh    # WIZnet's + the TOE fix alone
-REF=v1.29.0 BOARD=W5500_EVB_PICO firmware/rp2/wiznet-toe/build.sh  # stock v1.29.0, TOE mode
-FORK=~/code/micropython REF=my-branch ...        # an unpushed branch of a local clone
+mpfreezer build firmware/rp2/W6100_EVB_PICO2-TOE.yaml     # W6100-EVB-Pico2, TOE
+mpfreezer build firmware/rp2/W5500_EVB_PICO-TOE.yaml      # W5500-EVB-Pico(-PoE), RP2040
+mpfreezer build firmware/rp2/W6100_EVB_PICO2-TOE.yaml --board W5500_EVB_PICO2 \
+    --out firmware/rp2/build/W5500_EVB_PICO2-TOE.uf2      # another WIZnet board (untested)
+mpfreezer build firmware/rp2/W6100_EVB_PICO2-TOE.yaml --variant '' \
+    --out firmware/rp2/build/W6100_EVB_PICO2-lwip.uf2     # the lwIP build of the same source
+mpfreezer build firmware/rp2/W6100_EVB_PICO2-TOE.yaml --repo ~/code/micropython \
+    --ref my-branch --out ...                             # a branch of a local clone, unpushed
 ```
 
-The source comes from the fork (`firmware/fork-checkout.sh`). `REF` is one
-of its branches (`mpexec-wiznet-v1.29` is WIZnet's v1.29 with the TOE fix
-and the rp2 fixes from `mpexec-v1.29`), a commit, or an upstream or WIZnet
-tag. To try a change, commit it on a branch of the fork and build that.
+The image lands in `firmware/rp2/build/` (gitignored). Each spec builds the
+fork at `v1.29.0-outhouse.1` from mpfreezer's cache, so a rebuild is
+incremental. `--ref` takes any branch, tag or commit of the fork, `--repo`
+another repo. To try a change, commit it on a branch of the fork and build
+that. TOE is a board variant (`mpconfigvariant_TOE.cmake`, which sets
+`MICROPY_PY_LWIP 0` after the board's own file), so `--variant ''` is the
+board as WIZnet ships it. Refs from before the variant (`wiznet-toe-sockets`,
+WIZnet's own tags, stock `v1.29.0`) have no `TOE`: build one of those in TOE
+mode from a clone with `set(MICROPY_PY_LWIP 0)` in the board's
+`mpconfigboard.cmake`, through `--micropython`, as below.
 
 Every WIZnet board in WIZnet's source, the W5500 and W5100S ones included,
 builds `extmod/network_wiznet6k.c` (`network.WIZNET6K`), so the fix
@@ -47,15 +60,14 @@ applies to all of them. Stock MicroPython's W5500 and W5100S boards use the
 older `network_wiznet5k.c` (`network.WIZNET5K`) instead, which the fix
 doesn't touch. In TOE mode that driver can't serve asyncio at all: its
 `settimeout()` is a TODO that always raises `EINVAL`, so `setblocking(False)`
-fails. `SW_SPIN_LOCKS=0` is only for testing
-[rp2350-poll-spin.md](../../../docs/issues/rp2350-poll-spin.md): it brings
-back erratum RP2350-E2.
+fails.
 
-The script needs podman (or `RUNTIME=docker`) and network access. It builds
-the toolchain image from `Containerfile` on first use, checks `REF` out into
-`firmware/rp2/build/micropython` (gitignored; local edits there are thrown
-away), switches the board to TOE (`MICROPY_PY_LWIP 0`), and writes
-`firmware/rp2/build/TOE-<BOARD>-<REF>.uf2`. A rebuild takes about a minute.
+The hardware-spinlock build for
+[rp2350-poll-spin.md](../../../docs/issues/rp2350-poll-spin.md) (testing
+only: it brings back erratum RP2350-E2) is a local edit: in a clone of the
+fork, append `list(APPEND MICROPY_DEF_BOARD PICO_USE_SW_SPIN_LOCKS=0)` to the
+board's `mpconfigboard.cmake` and build that checkout as it is with
+`--micropython ~/code/micropython`.
 
 To flash: hold BOOTSEL (or `mpremote bootloader`), and copy the UF2 onto the
 `RP2350` drive (`RPI-RP2` on an RP2040 board). The filesystem is kept. Bring the network up with
