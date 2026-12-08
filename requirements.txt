@@ -13,6 +13,7 @@ click==8.5.1
     #   -r requirements.in
     #   esp-pylib
     #   esptool
+    #   mpfreezer
     #   rich-click
 cryptography==50.0.2
     # via
@@ -30,10 +31,14 @@ markdown-it-py==4.3.0
     # via rich
 mdurl==0.1.2
     # via markdown-it-py
+mpfreezer==0.1.0
+    # via -r requirements.in
 mpremote==1.29.0
     # via -r requirements.in
 mpy-cross==1.29.0.post2
     # via -r requirements.in
+mpyaml==0.1.0
+    # via mpfreezer
 packaging==26.4
     # via
     #   build
